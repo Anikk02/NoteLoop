@@ -17,7 +17,7 @@ const FEATURES = [
   {
     icon: MessageSquareText,
     title: 'Chat with your documents',
-    description: 'Upload any PDF and ask questions. Chat Scholar finds the relevant passages and answers with sources from your own material.',
+    description: 'Upload any PDF and ask questions. NoteLoop finds the relevant passages and answers with sources from your own material.',
     tint: 'bg-sky-50 text-sky-600',
   },
   {
@@ -68,7 +68,7 @@ export default function LandingPage() {
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-emerald-700 text-white shadow-card">
               <GraduationCap className="h-5 w-5" />
             </div>
-            <span className="font-display text-lg font-bold text-ink-900">Chat Scholar</span>
+            <span className="font-display text-lg font-bold text-ink-900">NoteLoop</span>
           </div>
           <Link
             to="/signup"
@@ -90,7 +90,7 @@ export default function LandingPage() {
             Unlocking knowledge and empowering students with AI
           </h1>
           <p className="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-ink-500 animate-fade-up md:text-lg">
-            Chat Scholar turns your study material into a conversation, grades your essays against real rubrics, and keeps your whole academic life organised — all in one place.
+            NoteLoop turns your study material into a conversation, grades your essays against real rubrics, and keeps your whole academic life organised — all in one place.
           </p>
           <div className="mt-8 flex flex-col items-center justify-center gap-3 animate-fade-up sm:flex-row">
             <Link
@@ -163,12 +163,12 @@ export default function LandingPage() {
           to="/app"
           className="mt-8 inline-flex items-center gap-2 rounded-xl bg-brand-600 px-8 py-3.5 text-sm font-semibold text-white shadow-lift transition hover:bg-brand-700"
         >
-          Open Chat Scholar <ArrowRight className="h-4 w-4" />
+          Open NoteLoop <ArrowRight className="h-4 w-4" />
         </Link>
       </section>
 
       <footer className="border-t border-ink-100 py-8 text-center text-xs text-ink-400">
-        Chat Scholar — AI-powered learning for every student.
+        NoteLoop — AI-powered learning for every student.
       </footer>
     </div>
   );

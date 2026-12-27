@@ -23,7 +23,7 @@ export default function AuthPage({ mode }: { mode: 'signin' | 'signup' }) {
       <section className="w-full max-w-md rounded-3xl border border-ink-100 bg-white p-7 shadow-card sm:p-9">
         <Link to="/" className="mx-auto flex w-fit items-center gap-2 text-ink-900">
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-600 text-white"><GraduationCap /></span>
-          <span className="font-display text-xl font-bold">Chat Scholar</span>
+          <span className="font-display text-xl font-bold">NoteLoop</span>
         </Link>
         <h1 className="mt-8 text-center font-display text-2xl font-bold text-ink-900">{signup ? 'Create your account' : 'Welcome back'}</h1>
         <p className="mt-2 text-center text-sm text-ink-500">{signup ? 'Your study space, synced to your account.' : 'Sign in to continue to your study space.'}</p>
@@ -33,7 +33,7 @@ export default function AuthPage({ mode }: { mode: 'signin' | 'signup' }) {
           {error && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
           <button disabled={busy} className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand-600 px-4 py-3 font-semibold text-white hover:bg-brand-700 disabled:opacity-50">{busy && <Loader2 className="h-4 w-4 animate-spin" />}{signup ? 'Create account' : 'Sign in'}</button>
         </form>
-        <p className="mt-5 text-center text-sm text-ink-500">{signup ? 'Already have an account?' : 'New to Chat Scholar?'} <Link className="font-semibold text-brand-700 hover:underline" to={signup ? '/signin' : '/signup'}>{signup ? 'Sign in' : 'Create an account'}</Link></p>
+        <p className="mt-5 text-center text-sm text-ink-500">{signup ? 'Already have an account?' : 'New to NoteLoop?'} <Link className="font-semibold text-brand-700 hover:underline" to={signup ? '/signin' : '/signup'}>{signup ? 'Sign in' : 'Create an account'}</Link></p>
       </section>
     </main>
   );

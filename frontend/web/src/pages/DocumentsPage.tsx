@@ -263,7 +263,7 @@ export default function DocumentsPage() {
               </div>
               <h2 className="mt-5 font-display text-xl font-bold text-ink-900">Chat with your study material</h2>
               <p className="mt-2 text-sm leading-relaxed text-ink-500">
-                Upload a PDF and Chat Scholar reads it, finds the relevant passages, and answers your questions with the source shown.
+                Upload a PDF and NoteLoop reads it, finds the relevant passages, and answers your questions with the source shown.
               </p>
             </div>
           </div>

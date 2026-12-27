@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "Chat Scholar",
+    "name": "NoteLoop",
     "slug": "chat-scholar",
-    "scheme": "scholarchat",
+    "scheme": "noteloop",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
@@ -11,7 +11,7 @@
       "android"
     ],
     "android": {
-      "package": "com.scholarchat.app",
+      "package": "com.noteloop.app",
       "adaptiveIcon": {
         "backgroundColor": "#f1f5f9"
       },
@@ -28,13 +28,13 @@
       [
         "expo-image-picker",
         {
-          "cameraPermission": "Allow Chat Scholar to photograph study problems and notes."
+          "cameraPermission": "Allow NoteLoop to photograph study problems and notes."
         }
       ],
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow Chat Scholar to use your microphone for voice tutoring."
+          "microphonePermission": "Allow NoteLoop to use your microphone for voice tutoring."
         }
       ],
       [

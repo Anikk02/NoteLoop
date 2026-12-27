@@ -1,6 +1,10 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from .config import settings
+from .db import engine
 from .routers import auth, chat, data, essays, live, study
 
 app = FastAPI(
@@ -23,6 +27,20 @@ app.include_router(live.router)
 app.include_router(essays.router)
 app.include_router(study.router)
 
+@app.exception_handler(SQLAlchemyError)
+async def database_error_handler(request: Request, exc: SQLAlchemyError):
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Database temporarily unavailable. Please retry shortly."},
+        headers={"Retry-After": "2"},
+    )
+
 @app.get("/health", tags=["health"])
 def health():
     return {"status": "ok"}
+
+@app.get("/ready", tags=["health"])
+def ready():
+    with engine.connect() as connection:
+        connection.execute(text("SELECT 1"))
+    return {"status": "ready", "database": "ok"}

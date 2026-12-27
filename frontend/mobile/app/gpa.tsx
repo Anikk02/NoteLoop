@@ -61,7 +61,7 @@ export default function Gpa() {
     <View style={styles.courseHeader}><Text style={styles.courseTitle}>Your courses</Text>{loading && <ActivityIndicator size="small" color="#0f766e" />}</View>
     {!loading && courses.length === 0 && <View style={styles.empty}><Text style={styles.emptyTitle}>No courses yet</Text><Text style={styles.emptyText}>Add a course above to start calculating your GPA.</Text></View>}
     {courses.map((course) => <View key={course.id} style={styles.courseCard}><View style={styles.courseAvatar}><Text style={styles.courseAvatarText}>{course.name.trim().charAt(0).toUpperCase()}</Text></View><View style={styles.courseCopy}><Text numberOfLines={1} style={styles.courseName}>{course.name}</Text><Text style={styles.courseMeta}>{course.credits} credits · {GRADES[course.letter_grade]?.toFixed(1) ?? '0.0'} grade points</Text></View><View style={styles.courseGrade}><Text style={styles.courseGradeText}>{course.letter_grade}</Text></View><Pressable accessibilityRole="button" accessibilityLabel={`Remove ${course.name}`} onPress={() => void removeCourse(course.id)} style={styles.removeButton}><Text style={styles.removeText}>×</Text></Pressable></View>)}
-    <Text style={styles.note}>Uses the same 4.0 grade-point scale as Chat Scholar on the web.</Text>
+    <Text style={styles.note}>Uses the same 4.0 grade-point scale as NoteLoop on the web.</Text>
   </ScrollView>;
 }
 

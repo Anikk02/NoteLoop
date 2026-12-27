@@ -19,7 +19,7 @@ const TITLES: Record<string, { title: string; subtitle: string }> = {
 
 export default function TopBar({ onMenuClick }: Props) {
   const location = useLocation();
-  const info = TITLES[location.pathname] ?? { title: 'Chat Scholar', subtitle: '' };
+  const info = TITLES[location.pathname] ?? { title: 'NoteLoop', subtitle: '' };
   const { signOut } = useAuth();
 
   return (

@@ -281,7 +281,7 @@ export default function EssaysPage() {
             <EmptyState
               icon={FileText}
               title="No evaluations yet"
-              message="Pick a rubric, paste an essay, and Chat Scholar will score each criterion with feedback."
+              message="Pick a rubric, paste an essay, and NoteLoop will score each criterion with feedback."
             />
           )}
         </section>

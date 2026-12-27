@@ -46,7 +46,7 @@ export default function Home() {
   return <SafeAreaView edges={['top']} style={styles.safe}>
     <ScrollView style={styles.page} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
       <View style={styles.header}>
-        <View style={styles.brandRow}><View style={styles.brandMark}><Text style={styles.brandMarkText}>✦</Text></View><View><Text style={styles.brand}>Chat Scholar</Text><Text style={styles.eyebrow}>YOUR STUDY SPACE</Text></View></View>
+        <View style={styles.brandRow}><View style={styles.brandMark}><Text style={styles.brandMarkText}>✦</Text></View><View><Text style={styles.brand}>NoteLoop</Text><Text style={styles.eyebrow}>YOUR STUDY SPACE</Text></View></View>
         <Pressable accessibilityRole="button" accessibilityLabel="Sign out" onPress={() => void signOut()} style={({ pressed }) => [styles.profile, pressed && styles.pressed]}><Text style={styles.profileText}>{user.email.charAt(0).toUpperCase()}</Text></Pressable>
       </View>
 

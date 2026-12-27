@@ -8,7 +8,7 @@ export default function SignUp() {
   const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   const submit = async () => { setBusy(true); setError(''); try { await signUp(email.trim(), password); router.replace('/home'); } catch (reason) { setError(reason instanceof Error ? reason.message : 'Please try again.'); } finally { setBusy(false); } };
   return <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === 'ios' ? 'padding' : undefined}><View style={styles.card}>
-    <View style={styles.brand}><Text style={styles.cap}>✦</Text><Text style={styles.brandText}>Chat Scholar</Text></View>
+    <View style={styles.brand}><Text style={styles.cap}>✦</Text><Text style={styles.brandText}>NoteLoop</Text></View>
     <Text style={styles.title}>Create your account</Text><Text style={styles.subtitle}>Your study space, synced to your account.</Text>
     <Text style={styles.label}>Email</Text><TextInput style={styles.input} autoCapitalize="none" autoComplete="email" keyboardType="email-address" placeholder="you@example.com" value={email} onChangeText={setEmail} />
     <Text style={styles.label}>Password</Text><TextInput style={styles.input} secureTextEntry autoComplete="new-password" placeholder="At least 8 characters" value={password} onChangeText={setPassword} />

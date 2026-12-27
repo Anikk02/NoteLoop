@@ -48,7 +48,7 @@ export default function Sidebar({ open, onClose, mobile }: Props) {
               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-emerald-700 text-white shadow-card">
                 <GraduationCap className="h-5 w-5" />
               </div>
-              <span className="font-display text-lg font-bold text-ink-900">Chat Scholar</span>
+              <span className="font-display text-lg font-bold text-ink-900">NoteLoop</span>
             </Link>
             <button onClick={onClose} className="rounded-lg p-2 text-ink-400 hover:bg-ink-100" aria-label="Close menu">
               <X className="h-5 w-5" />
@@ -67,7 +67,7 @@ export default function Sidebar({ open, onClose, mobile }: Props) {
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-emerald-700 text-white shadow-card">
             <GraduationCap className="h-5 w-5" />
           </div>
-          <span className="font-display text-lg font-bold text-ink-900">Chat Scholar</span>
+          <span className="font-display text-lg font-bold text-ink-900">NoteLoop</span>
         </Link>
       </div>
       <NavList location={location} />
