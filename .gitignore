@@ -1,0 +1,47 @@
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules/
+dist/
+dist-ssr/
+coverage/
+*.local
+
+# Local credentials and environment files; keep documented examples.
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Python environments, caches, and local database files.
+scholar/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+*.sqlite
+*.sqlite3
+*.db
+
+# Expo and native build output.
+.expo/
+android/.gradle/
+android/app/build/
+*.jks
+
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?

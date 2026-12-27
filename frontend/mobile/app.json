@@ -1,0 +1,63 @@
+{
+  "expo": {
+    "name": "Chat Scholar",
+    "slug": "chat-scholar",
+    "scheme": "scholarchat",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "platforms": [
+      "android"
+    ],
+    "android": {
+      "package": "com.scholarchat.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#f1f5f9"
+      },
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Allow Chat Scholar to photograph study problems and notes."
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow Chat Scholar to use your microphone for voice tutoring."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#0f766e",
+          "defaultChannel": "study-reminders"
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "ff2a1a70-38f7-42d9-82a9-5949ccae71e0"
+      }
+    },
+    "owner": "nft2080"
+  }
+}
