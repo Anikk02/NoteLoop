@@ -43,7 +43,8 @@
           "color": "#0f766e",
           "defaultChannel": "study-reminders"
         }
-      ]
+      ],
+      "./plugins/with-android-build-archs"
     ],
     "experiments": {
       "typedRoutes": true
