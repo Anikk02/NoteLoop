@@ -5,7 +5,7 @@ import FormattedAnswer from '@/components/FormattedAnswer';
 
 type Status = 'idle' | 'connecting' | 'listening' | 'thinking' | 'speaking' | 'error';
 type Line = { role: 'user' | 'assistant'; text: string };
-const LIVE_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained';
+const LIVE_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
 
 function encodePcm(samples: Float32Array) {
   const bytes = new Uint8Array(samples.length * 2);
@@ -23,6 +23,14 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
   const socketRef = useRef<WebSocket | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const contextRef = useRef<AudioContext | null>(null);
+  const playbackContextRef = useRef<AudioContext | null>(null);
+  const playbackCursorRef = useRef(0);
+  const pendingAudioRef = useRef(0);
+  const turnCompleteRef = useRef(false);
+  const hasAudioRef = useRef(false);
+  const fallbackSpeechRef = useRef(false);
+  const outputStartedRef = useRef(false);
+  const playbackSourcesRef = useRef(new Set<AudioBufferSourceNode>());
   const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const assistantTextRef = useRef('');
@@ -61,9 +69,18 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
 
   const closeSession = useCallback(() => {
     sessionRef.current = false;
+    turnCompleteRef.current = false;
+    hasAudioRef.current = false;
+    fallbackSpeechRef.current = false;
+    outputStartedRef.current = false;
     socketRef.current?.close(); socketRef.current = null;
     void stopMic();
-    window.speechSynthesis?.cancel();
+    playbackSourcesRef.current.forEach((source) => { try { source.stop(); } catch { /* source may already have ended */ } });
+    playbackSourcesRef.current.clear();
+    if (playbackContextRef.current && playbackContextRef.current.state !== 'closed') void playbackContextRef.current.close();
+    playbackContextRef.current = null;
+    pendingAudioRef.current = 0;
+    playbackCursorRef.current = 0;
     setStatus('idle');
   }, [stopMic]);
 
@@ -81,12 +98,90 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
       const body = await response.json();
       if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `Could not create a live session (${response.status}).`);
       if (typeof body.token !== 'string' || typeof body.model !== 'string') throw new Error('The backend returned an incomplete Gemini Live session.');
+      assistantTextRef.current = '';
+      transcriptRef.current = '';
+      pendingAudioRef.current = 0;
+      playbackCursorRef.current = 0;
+      turnCompleteRef.current = false;
+      hasAudioRef.current = false;
+      fallbackSpeechRef.current = false;
+      outputStartedRef.current = false;
       const socket = new WebSocket(`${LIVE_URL}?access_token=${encodeURIComponent(body.token)}`);
       socketRef.current = socket;
-      socket.onopen = () => socket.send(JSON.stringify({ setup: { model: `models/${body.model}`, generationConfig: { responseModalities: ['TEXT'] }, inputAudioTranscription: {} } }));
+      socket.onopen = () => socket.send(JSON.stringify({ setup: { model: `models/${body.model}`, generationConfig: { responseModalities: ['AUDIO'] }, inputAudioTranscription: {}, outputAudioTranscription: {} } }));
+      const finishTurn = () => {
+        if (!sessionRef.current || !turnCompleteRef.current || pendingAudioRef.current > 0) return;
+        const answer = assistantTextRef.current.trim();
+        if (!answer) { turnCompleteRef.current = false; outputStartedRef.current = false; void startMic().catch(() => setStatus('error')); return; }
+        if (!hasAudioRef.current && !fallbackSpeechRef.current && window.speechSynthesis) {
+          fallbackSpeechRef.current = true;
+          setStatus('speaking');
+          const utterance = new SpeechSynthesisUtterance(answer);
+          utterance.rate = 0.98;
+          const finishFallback = () => {
+            if (!sessionRef.current) return;
+            fallbackSpeechRef.current = false;
+            turnCompleteRef.current = false;
+            assistantTextRef.current = '';
+            setMessages((current) => [...current, { role: 'assistant', text: answer }]);
+            setDraft('');
+            void startMic().catch((reason) => { setError(reason instanceof Error ? reason.message : 'Microphone could not restart.'); setStatus('error'); });
+          };
+          utterance.onend = finishFallback;
+          utterance.onerror = finishFallback;
+          window.speechSynthesis.speak(utterance);
+          return;
+        }
+        assistantTextRef.current = '';
+        turnCompleteRef.current = false;
+        outputStartedRef.current = false;
+        hasAudioRef.current = false;
+        setDraft('');
+        setMessages((current) => [...current, { role: 'assistant', text: answer }]);
+        void startMic().catch((reason) => { setError(reason instanceof Error ? reason.message : 'Microphone could not restart.'); setStatus('error'); });
+      };
+      const startPlayback = (encoded: string, mimeType?: string) => {
+        hasAudioRef.current = true;
+        if (!outputStartedRef.current) {
+          outputStartedRef.current = true;
+          setStatus('speaking');
+          void stopMic();
+        }
+        const binary = window.atob(encoded);
+        const sampleCount = Math.floor(binary.length / 2);
+        if (!sampleCount) return;
+        const sampleRate = Number(mimeType?.match(/rate=(\d+)/)?.[1] || 24000);
+        const context = playbackContextRef.current ?? new AudioContext();
+        playbackContextRef.current = context;
+        void context.resume();
+        const buffer = context.createBuffer(1, sampleCount, sampleRate);
+        const channel = buffer.getChannelData(0);
+        const view = new DataView(Uint8Array.from(binary, (char) => char.charCodeAt(0)).buffer);
+        for (let index = 0; index < sampleCount; index++) channel[index] = view.getInt16(index * 2, true) / 32768;
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        source.connect(context.destination);
+        const startsAt = Math.max(context.currentTime + 0.02, playbackCursorRef.current);
+        playbackCursorRef.current = startsAt + buffer.duration;
+        pendingAudioRef.current += 1;
+        playbackSourcesRef.current.add(source);
+        source.onended = () => {
+          playbackSourcesRef.current.delete(source);
+          pendingAudioRef.current = Math.max(0, pendingAudioRef.current - 1);
+          finishTurn();
+        };
+        source.start(startsAt);
+      };
       socket.onmessage = (event) => {
         let data: any;
         try { data = JSON.parse(String(event.data)); } catch { return; }
+        if (data.error) {
+          const detail = typeof data.error.message === 'string' ? data.error.message : typeof data.error.status === 'string' ? data.error.status : 'Gemini rejected the live session setup.';
+          setError(detail.replace(/AIza[\w-]+/g, '[redacted]').replace(/auth_tokens\/[\w-]+/g, '[redacted]'));
+          setStatus('error');
+          socket.close();
+          return;
+        }
         if (data.setupComplete) {
           sessionRef.current = true;
           void startMic().catch((reason) => { setError(reason instanceof Error ? reason.message : 'Microphone could not start.'); setStatus('error'); });
@@ -102,21 +197,15 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
             transcriptRef.current = ''; setDraft(''); setStatus('thinking');
           }
         }
-        const text = server.modelTurn?.parts?.map((part: { text?: string }) => part.text || '').join('') || '';
-        if (text) { assistantTextRef.current += text; setDraft(assistantTextRef.current); setStatus('thinking'); }
-        if (server.turnComplete && assistantTextRef.current) {
-          const answer = assistantTextRef.current;
-          assistantTextRef.current = ''; setDraft(''); setMessages((current) => [...current, { role: 'assistant', text: answer }]);
-          void stopMic().then(() => {
-            if (!sessionRef.current) return;
-            if (!window.speechSynthesis) { setStatus('listening'); void startMic().catch(() => setStatus('error')); return; }
-            setStatus('speaking');
-            const utterance = new SpeechSynthesisUtterance(answer);
-            utterance.rate = 0.98;
-            utterance.onend = () => { if (sessionRef.current) void startMic().catch((reason) => { setError(reason instanceof Error ? reason.message : 'Microphone could not restart.'); setStatus('error'); }); };
-            utterance.onerror = () => { if (sessionRef.current) void startMic().catch(() => setStatus('error')); };
-            window.speechSynthesis.speak(utterance);
-          });
+        if (server.outputTranscription?.text) assistantTextRef.current += server.outputTranscription.text;
+        for (const part of server.modelTurn?.parts ?? []) {
+          if (part.inlineData?.data) startPlayback(part.inlineData.data, part.inlineData.mimeType);
+        }
+        if (server.turnComplete) {
+          turnCompleteRef.current = true;
+          if (assistantTextRef.current.trim()) setStatus('speaking');
+          void stopMic();
+          finishTurn();
         }
       };
       socket.onerror = () => { sessionRef.current = false; setError('Could not connect to Gemini Live. Check backend access and network connection.'); setStatus('error'); };

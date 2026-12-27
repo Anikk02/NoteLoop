@@ -157,7 +157,7 @@ export default function DocumentsPage() {
             id: `temp-${Date.now()}-err`,
             document_id: activeDoc.id,
             role: 'assistant',
-            content: JSON.stringify({ answer: redactCredentialText(err instanceof Error ? err.message : 'Something went wrong while generating the answer.'), sources: [] }),
+            content: redactCredentialText(err instanceof Error ? err.message : 'Something went wrong while generating the answer.'),
             created_at: new Date().toISOString(),
           },
         ]);

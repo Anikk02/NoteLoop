@@ -44,7 +44,7 @@ async def create_live_session(
     now = datetime.now(timezone.utc)
     client = genai.Client(
         api_key=settings.gemini_api_key,
-        http_options=types.HttpOptions(api_version="v1alpha"),
+        http_options=types.HttpOptions(api_version="v1beta"),
     )
     try:
         token = await client.aio.auth_tokens.create(

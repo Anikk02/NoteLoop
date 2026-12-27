@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useAudioStream, requestRecordingPermissionsAsync } from 'expo-audio';
+import { createAudioPlayer, useAudioStream, requestRecordingPermissionsAsync } from 'expo-audio';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as Speech from 'expo-speech';
 import { ActivityIndicator, Animated, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -8,7 +9,7 @@ import { apiFetch } from '@/lib/api';
 import FormattedAnswer from '@/components/FormattedAnswer';
 
 type Line = { role: 'user' | 'assistant'; text: string };
-const LIVE_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained';
+const LIVE_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
 
 function toBase64(bytes: Uint8Array) {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -25,12 +26,72 @@ function toBase64(bytes: Uint8Array) {
   return encoded;
 }
 
+function fromBase64(encoded: string) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const bytes = new Uint8Array(Math.floor(encoded.length * 3 / 4) - (encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0));
+  let output = 0;
+  for (let index = 0; index < encoded.length; index += 4) {
+    const a = alphabet.indexOf(encoded[index]);
+    const b = alphabet.indexOf(encoded[index + 1]);
+    const c = encoded[index + 2] === '=' ? 0 : alphabet.indexOf(encoded[index + 2]);
+    const d = encoded[index + 3] === '=' ? 0 : alphabet.indexOf(encoded[index + 3]);
+    if (output < bytes.length) bytes[output++] = (a << 2) | (b >> 4);
+    if (output < bytes.length) bytes[output++] = ((b & 15) << 4) | (c >> 2);
+    if (output < bytes.length) bytes[output++] = ((c & 3) << 6) | d;
+  }
+  return bytes;
+}
+
+function pcmWavBase64(chunks: Uint8Array[], sampleRate: number) {
+  const pcmLength = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  const wav = new Uint8Array(44 + pcmLength);
+  const view = new DataView(wav.buffer);
+  const writeAscii = (offset: number, value: string) => { for (let index = 0; index < value.length; index++) wav[offset + index] = value.charCodeAt(index); };
+  writeAscii(0, 'RIFF'); view.setUint32(4, 36 + pcmLength, true); writeAscii(8, 'WAVE');
+  writeAscii(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true); view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true); view.setUint16(34, 16, true); writeAscii(36, 'data'); view.setUint32(40, pcmLength, true);
+  let offset = 44;
+  for (const chunk of chunks) { wav.set(chunk, offset); offset += chunk.length; }
+  return toBase64(wav);
+}
+
+async function playPcmResponse(chunks: Uint8Array[], sampleRate: number, registerCancel: (cancel: () => void) => void) {
+  if (!chunks.length) return;
+  const cacheDirectory = FileSystem.cacheDirectory;
+  if (!cacheDirectory) throw new Error('Audio cache is unavailable on this device.');
+  const uri = `${cacheDirectory}gemini-live-${Date.now()}.wav`;
+  await FileSystem.writeAsStringAsync(uri, pcmWavBase64(chunks, sampleRate), { encoding: FileSystem.EncodingType.Base64 });
+  const player = createAudioPlayer(uri);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const finish = () => { if (settled) return; settled = true; clearTimeout(timeout); subscription.remove(); resolve(); };
+      const timeout = setTimeout(() => { if (settled) return; settled = true; subscription.remove(); reject(new Error('Tutor audio playback timed out.')); }, 120000);
+      const subscription = player.addListener('playbackStatusUpdate', (status) => {
+        if (status.error) { if (settled) return; settled = true; clearTimeout(timeout); subscription.remove(); reject(new Error(status.error)); }
+        else if (status.didJustFinish) finish();
+      });
+      registerCancel(() => { player.pause(); finish(); });
+      player.play();
+    });
+  } finally {
+    player.remove();
+    await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
+  }
+}
+
 export default function LiveTutor() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const socketRef = useRef<WebSocket | null>(null);
+  const cancelPlaybackRef = useRef<(() => void) | null>(null);
   const responseRef = useRef('');
+  const responseAudioRef = useRef<Uint8Array[]>([]);
+  const outputSampleRateRef = useRef(24000);
+  const finishingRef = useRef(false);
+  const outputStartedRef = useRef(false);
   const transcriptRef = useRef('');
   const activeRef = useRef(false);
   const [status, setStatus] = useState<'idle' | 'connecting' | 'listening' | 'speaking' | 'error'>('idle');
@@ -74,6 +135,8 @@ export default function LiveTutor() {
     void stopMic();
     socketRef.current?.close();
     socketRef.current = null;
+    cancelPlaybackRef.current?.();
+    cancelPlaybackRef.current = null;
     Speech.stop();
     setStatus('idle');
   }, [stopMic]);
@@ -91,12 +154,21 @@ export default function LiveTutor() {
     try {
       if (!id) throw new Error('Select a PDF before starting the tutor.');
       const body = await (await apiFetch('/api/live/session', { method: 'POST', body: JSON.stringify({ document_id: id }) })).json();
+      if (!body?.token || !body?.model) throw new Error('The backend returned an incomplete Gemini Live session.');
+      responseRef.current = ''; responseAudioRef.current = []; finishingRef.current = false; outputStartedRef.current = false; outputSampleRateRef.current = 24000;
       const socket = new WebSocket(`${LIVE_URL}?access_token=${encodeURIComponent(body.token)}`);
       socketRef.current = socket;
       socket.onopen = () => socket.send(JSON.stringify({ setup: { model: `models/${body.model}`, generationConfig: { responseModalities: ['AUDIO'] }, inputAudioTranscription: {}, outputAudioTranscription: {} } }));
       socket.onmessage = (event) => {
         let data: any;
         try { data = JSON.parse(String(event.data)); } catch { return; }
+        if (data.error) {
+          const detail = typeof data.error.message === 'string' ? data.error.message : typeof data.error.status === 'string' ? data.error.status : 'Gemini rejected the live session setup.';
+          setError(detail.replace(/AIza[\w-]+/g, '[redacted]').replace(/auth_tokens\/[\w-]+/g, '[redacted]'));
+          setStatus('error');
+          socket.close();
+          return;
+        }
         if (data.error) {
           const detail = typeof data.error.message === 'string' ? data.error.message : typeof data.error.status === 'string' ? data.error.status : 'Gemini rejected the live session setup.';
           setError(detail.replace(/AIza[\w-]+/g, '[redacted]').replace(/auth_tokens\/[\w-]+/g, '[redacted]'));
@@ -117,24 +189,33 @@ export default function LiveTutor() {
             setDraft('');
           }
         }
-        if (server.outputTranscription?.text) {
-          responseRef.current += server.outputTranscription.text;
-          setDraft(responseRef.current);
+        if (server.outputTranscription?.text) responseRef.current += server.outputTranscription.text;
+        for (const part of server.modelTurn?.parts ?? []) {
+          const encoded = part.inlineData?.data;
+          if (!encoded) continue;
+          if (!outputStartedRef.current) { outputStartedRef.current = true; setStatus('speaking'); void stopMic(); }
+          const sampleRate = Number(part.inlineData?.mimeType?.match(/rate=(\d+)/)?.[1] || 24000);
+          outputSampleRateRef.current = sampleRate;
+          responseAudioRef.current.push(fromBase64(encoded));
         }
-        const text = server.modelTurn?.parts?.map((part: { text?: string }) => part.text || '').join('') || '';
-        if (text) {
-          responseRef.current += text;
-          setDraft(text);
-        }
-        if (server.turnComplete && responseRef.current) {
-          const answer = responseRef.current;
-          responseRef.current = '';
-          setMessages((previous) => [...previous, { role: 'assistant', text: answer }]);
-          setDraft('');
-          void stopMic().then(() => {
-            setStatus('speaking');
-            Speech.speak(answer, { rate: 0.95, onDone: () => { if (socketRef.current === socket) void startMic().catch(() => setStatus('error')); }, onError: () => { if (socketRef.current === socket) void startMic().catch(() => setStatus('error')); } });
-          });
+        if (server.turnComplete && !finishingRef.current) {
+          finishingRef.current = true;
+          void stopMic();
+          setStatus('speaking');
+          void (async () => {
+            const answer = responseRef.current.trim();
+            try {
+              if (responseAudioRef.current.length) await playPcmResponse(responseAudioRef.current, outputSampleRateRef.current, (cancel) => { cancelPlaybackRef.current = cancel; });
+              else if (answer) await new Promise<void>((resolve) => Speech.speak(answer, { rate: 0.95, onDone: resolve, onError: resolve }));
+            } catch {
+              if (answer) await new Promise<void>((resolve) => Speech.speak(answer, { rate: 0.95, onDone: resolve, onError: resolve }));
+            }
+            cancelPlaybackRef.current = null;
+            if (socketRef.current !== socket) return;
+            if (answer) setMessages((previous) => [...previous, { role: 'assistant', text: answer }]);
+            responseRef.current = ''; responseAudioRef.current = []; finishingRef.current = false; outputStartedRef.current = false; setDraft('');
+            await startMic().catch((reason) => { setError(reason instanceof Error ? reason.message : 'Could not restart microphone.'); setStatus('error'); });
+          })();
         }
       };
       socket.onerror = () => { setError('Could not connect to Gemini Live. Check the backend and Gemini Live access.'); setStatus('error'); };

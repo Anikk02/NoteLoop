@@ -8,7 +8,7 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://localhost:8081"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3-flash-preview"
-    gemini_live_model: str = "gemini-live-1"
+    gemini_live_model: str = "gemini-4-live"
     jwt_secret: str = "local-development-secret-change-me"
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 720
