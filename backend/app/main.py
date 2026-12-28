@@ -11,7 +11,7 @@ from alembic import command
 from alembic.config import Config
 from .config import settings
 from .db import engine
-from .routers import auth, chat, data, essays, live, study
+from .routers import auth, chat, data, documents, essays, live, study
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +39,7 @@ app.add_middleware(
 
 app.include_router(auth.router)
 app.include_router(chat.router)
+app.include_router(documents.router)
 app.include_router(data.router)
 app.include_router(live.router)
 app.include_router(essays.router)
