@@ -3,6 +3,7 @@
     "name": "NoteLoop",
     "slug": "chat-scholar",
     "scheme": "noteloop",
+    "icon": "./assets/icon.png",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
@@ -14,7 +15,8 @@
     "android": {
       "package": "com.noteloop.app",
       "adaptiveIcon": {
-        "backgroundColor": "#f1f5f9"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0f766e"
       },
       "permissions": [
         "android.permission.RECORD_AUDIO",
