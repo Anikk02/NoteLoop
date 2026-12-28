@@ -8,6 +8,7 @@
       "developmentClient": true,
       "distribution": "internal",
       "env": {
+        "EXPO_PUBLIC_API_URL": "https://noteloop-ixcc.onrender.com",
         "EXPO_ANDROID_BUILD_ARCHS": "arm64-v8a"
       },
       "android": {
@@ -16,11 +17,17 @@
     },
     "preview": {
       "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://noteloop-ixcc.onrender.com"
+      },
       "android": {
         "buildType": "apk"
       }
     },
     "production": {
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://noteloop-ixcc.onrender.com"
+      },
       "android": {
         "buildType": "app-bundle"
       }

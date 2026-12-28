@@ -8,7 +8,8 @@
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "platforms": [
-      "android"
+      "android",
+      "ios"
     ],
     "android": {
       "package": "com.noteloop.app",
@@ -21,6 +22,10 @@
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
       ]
+    },
+    "ios": {
+      "bundleIdentifier": "com.noteloop.app",
+      "supportsTablet": true
     },
     "plugins": [
       "expo-router",
