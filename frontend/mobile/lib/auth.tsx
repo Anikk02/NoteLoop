@@ -3,12 +3,12 @@ import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:8000';
 const TOKEN_KEY = 'scholarchat_access_token';
-export interface User { id: string; email: string }
-interface AuthState { user: User | null; loading: boolean; signIn(email: string, password: string): Promise<void>; signUp(email: string, password: string): Promise<void>; signOut(): Promise<void> }
+export interface User { id: string; email: string; full_name: string; course_of_study: string; country: 'US' | 'IN'; occupation: string }
+interface AuthState { user: User | null; loading: boolean; signIn(email: string, password: string): Promise<void>; signUp(email: string, password: string, profile?: Partial<User>): Promise<void>; updateUser(user: User): void; signOut(): Promise<void> }
 const Context = createContext<AuthState | null>(null);
 
-async function authenticate(path: string, email: string, password: string) {
-  const response = await fetch(`${API_URL}/api/auth/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) });
+async function authenticate(path: string, email: string, password: string, profile?: Partial<User>) {
+  const response = await fetch(`${API_URL}/api/auth/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, ...profile }) });
   const body = await response.json();
   if (!response.ok) throw new Error(body.detail || 'Authentication failed');
   await SecureStore.setItemAsync(TOKEN_KEY, body.access_token);
@@ -32,7 +32,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<AuthState>(() => ({
     user, loading,
     signIn: async (email, password) => setUser(await authenticate('signin', email, password)),
-    signUp: async (email, password) => setUser(await authenticate('signup', email, password)),
+    signUp: async (email, password, profile) => setUser(await authenticate('signup', email, password, profile)),
+    updateUser: setUser,
     signOut: async () => { await SecureStore.deleteItemAsync(TOKEN_KEY); setUser(null); },
   }), [user, loading]);
   return <Context.Provider value={value}>{children}</Context.Provider>;

@@ -12,6 +12,10 @@ class User(Base):
     id: Mapped[str] = uuid_pk()
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(Text)
+    full_name: Mapped[str] = mapped_column(String(160), default="", server_default="")
+    course_of_study: Mapped[str] = mapped_column(String(160), default="", server_default="")
+    country: Mapped[str] = mapped_column(String(2), default="US", server_default="US")
+    occupation: Mapped[str] = mapped_column(String(80), default="Student", server_default="Student")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 class Document(Base):
@@ -51,7 +55,16 @@ class Note(Base):
 class GpaCourse(Base):
     __tablename__ = "gpa_courses"
     id: Mapped[str] = uuid_pk(); owner_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    country: Mapped[str] = mapped_column(String(2), default="US", server_default="US")
+    semester: Mapped[str] = mapped_column(String(80), default="Unassigned", server_default="Unassigned")
+    program_id: Mapped[str | None] = mapped_column(ForeignKey("study_programs.id", ondelete="CASCADE"), nullable=True, index=True)
     name: Mapped[str] = mapped_column(Text); credits: Mapped[float] = mapped_column(Numeric, default=3); letter_grade: Mapped[str] = mapped_column(Text, default="A"); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+class StudyProgram(Base):
+    __tablename__ = "study_programs"
+    id: Mapped[str] = uuid_pk(); owner_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(160)); country: Mapped[str] = mapped_column(String(2), default="US", server_default="US")
+    degree: Mapped[str] = mapped_column(String(80), default="", server_default=""); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 class Flashcard(Base):
     __tablename__ = "flashcards"
@@ -71,4 +84,4 @@ class FocusSession(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True)); completed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-TABLES = {m.__tablename__: m for m in (Document, ChatMessage, Rubric, EssayEvaluation, Task, ScheduleEvent, Note, GpaCourse, Flashcard, FocusSession)}
+TABLES = {m.__tablename__: m for m in (Document, ChatMessage, Rubric, EssayEvaluation, Task, ScheduleEvent, Note, GpaCourse, StudyProgram, Flashcard, FocusSession)}

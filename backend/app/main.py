@@ -1,16 +1,33 @@
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
+from alembic import command
+from alembic.config import Config
 from .config import settings
 from .db import engine
 from .routers import auth, chat, data, essays, live, study
+
+logger = logging.getLogger(__name__)
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    alembic_config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    logger.info("Applying pending database migrations")
+    command.upgrade(alembic_config, "head")
+    logger.info("Database migrations are current")
+    yield
 
 app = FastAPI(
     title="ScholarChat API",
     version="1.0.0",
     description="JWT-secured study planner, document library, and Gemini tutoring API.",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -29,6 +46,7 @@ app.include_router(study.router)
 
 @app.exception_handler(SQLAlchemyError)
 async def database_error_handler(request: Request, exc: SQLAlchemyError):
+    logger.exception("Database request failed on %s", request.url.path, exc_info=exc)
     return JSONResponse(
         status_code=503,
         content={"detail": "Database temporarily unavailable. Please retry shortly."},

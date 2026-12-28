@@ -1,13 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Calculator, Plus, Trash2, Loader2 } from 'lucide-react';
 import { useApiQuery, insertRow, deleteRow } from '@/lib/db';
-import { GRADE_OPTIONS, GRADE_POINTS, computeGpa } from '@/lib/gpa';
+import { COUNTRY_GRADE_POINTS, computeGpa } from '@/lib/gpa';
 import type { GpaCourseRow } from '@/lib/types';
 import Modal from '@/components/Modal';
 import EmptyState from '@/components/EmptyState';
 import ConfirmDialog from '@/components/ConfirmDialog';
+import { useAuth } from '@/lib/auth';
 
 export default function GpaPage() {
+  const { user } = useAuth();
+  const { data: programs, refetch: refetchPrograms, error: programError, loading: programsLoading } = useApiQuery<{id:string;name:string;country:string}>('study_programs', '*', { column:'created_at', ascending:true });
   const { data: courses, loading, refetch } = useApiQuery<GpaCourseRow>('gpa_courses', '*', {
     column: 'created_at',
     ascending: true,
@@ -17,15 +20,25 @@ export default function GpaPage() {
   const [name, setName] = useState('');
   const [credits, setCredits] = useState('3');
   const [grade, setGrade] = useState('A');
+  const [country, setCountry] = useState<'US' | 'IN'>(user?.country || 'US');
+  const [programId, setProgramId] = useState(''); const [programName, setProgramName] = useState('');
+  const [semester, setSemester] = useState('Semester 1');
+  const gradeOptions = Object.keys(COUNTRY_GRADE_POINTS[country]);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<GpaCourseRow | null>(null);
+  useEffect(() => { if (user?.country) setCountry(user.country); }, [user?.country]);
+  useEffect(() => { if (!programId && programs?.length) { setProgramId(programs[0].id); setCountry(programs[0].country as 'US'|'IN'); } }, [programId, programs]);
+  const activeProgram = programs?.find(p => p.id === programId);
 
-  const gpa = useMemo(() => computeGpa(courses ?? []), [courses]);
-  const totalCredits = useMemo(() => (courses ?? []).reduce((s, c) => s + c.credits, 0), [courses]);
+  const programCourses = (courses ?? []).filter(c => c.program_id === programId);
+  const gpa = useMemo(() => computeGpa(programCourses, country), [courses, country, programId]);
+  const totalCredits = useMemo(() => programCourses.reduce((s, c) => s + c.credits, 0), [courses, programId]);
+  const semesters = useMemo(() => [...new Set(programCourses.map(c => c.semester || 'Semester 1'))].map((semester) => ({ semester, gpa: computeGpa(programCourses, country, semester) })), [courses, country, programId]);
 
-  const gpaLabel =
-    gpa >= 3.7 ? 'Excellent' : gpa >= 3.3 ? 'Very good' : gpa >= 3.0 ? 'Good' : gpa >= 2.0 ? 'Satisfactory' : 'Needs improvement';
+  const scale = country === 'IN' ? 10 : 4;
+  const normalizedGpa = gpa / scale;
+  const gpaLabel = normalizedGpa >= .925 ? 'Excellent' : normalizedGpa >= .825 ? 'Very good' : normalizedGpa >= .75 ? 'Good' : normalizedGpa >= .5 ? 'Satisfactory' : 'Needs improvement';
 
   const handleAdd = async () => {
     const creditNum = parseFloat(credits);
@@ -39,6 +52,9 @@ export default function GpaPage() {
       name: name.trim(),
       credits: creditNum,
       letter_grade: grade,
+      country: activeProgram?.country || country,
+      program_id: programId,
+      semester: semester.trim() || 'Unassigned',
     });
     setSaving(false);
     if (error) {
@@ -52,6 +68,8 @@ export default function GpaPage() {
     await refetch();
   };
 
+  const addProgram = async () => { const value=programName.trim(); if(!value)return; const {error}=await insertRow('study_programs',{name:value,country:user?.country||country,degree:''}); if(error)return setSaveError(error); setProgramName(''); await refetchPrograms(); };
+
   const handleDelete = async (id: string) => {
     await deleteRow('gpa_courses', id);
     await refetch();
@@ -61,7 +79,7 @@ export default function GpaPage() {
     <div className="mx-auto max-w-4xl space-y-6 animate-fade-up">
       {/* GPA display */}
       <div className="flex flex-col items-center rounded-3xl bg-gradient-to-br from-ink-800 to-ink-900 p-8 text-white shadow-lift">
-        <p className="text-xs font-semibold uppercase tracking-widest text-ink-400">Cumulative GPA</p>
+        <p className="text-xs font-semibold uppercase tracking-widest text-ink-400">Cumulative GPA · {country === 'IN' ? 'India' : 'USA'} · / {country === 'IN' ? '10.00' : '4.00'}</p>
         <p className="mt-2 font-display text-6xl font-bold tabular-nums">{gpa.toFixed(2)}</p>
         <p className="mt-1 text-sm text-brand-300">{gpaLabel}</p>
         <p className="mt-4 text-xs text-ink-400">
@@ -69,20 +87,23 @@ export default function GpaPage() {
         </p>
       </div>
 
+      {semesters.length > 0 && <section className="grid gap-3 sm:grid-cols-2">{semesters.map((item) => <div key={item.semester} className="rounded-2xl border border-ink-100 bg-white p-4 shadow-card"><p className="text-xs font-semibold uppercase tracking-wide text-ink-500">{item.semester}</p><p className="mt-1 text-2xl font-bold text-ink-900">{item.gpa.toFixed(2)} <span className="text-sm font-medium text-ink-400">/ {country === 'IN' ? '10' : '4'}</span></p></div>)}</section>}
+
       <div className="flex justify-end">
         <button
-          onClick={() => setModalOpen(true)}
+          onClick={() => setModalOpen(true)} disabled={!programId}
           className="flex items-center gap-2 rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700 active:scale-[0.98]"
         >
           <Plus className="h-4 w-4" /> Add course
         </button>
       </div>
+      <section className="rounded-2xl border border-ink-100 bg-white p-4 shadow-card"><label className="label-base" htmlFor="gpa-program">Program / degree</label><select id="gpa-program" className="input-base mt-1" value={programId} onChange={e=>{setProgramId(e.target.value);const p=programs?.find(x=>x.id===e.target.value);if(p)setCountry(p.country as 'US'|'IN');}}><option value="">{programsLoading?'Loading programs…':programs?.length?'Choose a program':'No program saved yet'}</option>{(programs??[]).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>{programError&&<p className="mt-2 text-sm text-red-600">Could not load programs: {programError}. Restart backend after applying migrations.</p>}<div className="mt-3 flex gap-2"><input className="input-base" placeholder="Add another program" value={programName} onChange={e=>setProgramName(e.target.value)}/><button className="rounded-xl border px-3" onClick={()=>void addProgram()}>Add</button></div></section>
 
       {loading ? (
         <div className="flex justify-center py-12">
           <Loader2 className="h-6 w-6 animate-spin text-ink-400" />
         </div>
-      ) : (courses?.length ?? 0) === 0 ? (
+      ) : programCourses.length === 0 ? (
         <EmptyState
           icon={Calculator}
           title="No courses added"
@@ -95,6 +116,7 @@ export default function GpaPage() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-ink-100 text-left text-xs uppercase tracking-wide text-ink-500">
+                <th className="px-5 py-3 font-semibold">Semester</th>
                 <th className="px-5 py-3 font-semibold">Course</th>
                 <th className="px-5 py-3 font-semibold">Credits</th>
                 <th className="px-5 py-3 font-semibold">Grade</th>
@@ -103,15 +125,16 @@ export default function GpaPage() {
               </tr>
             </thead>
             <tbody>
-              {courses!.map((c) => (
+              {programCourses.map((c) => (
                 <tr key={c.id} className="group border-b border-ink-50 transition last:border-0 hover:bg-ink-50/60">
+                  <td className="px-5 py-3.5 text-ink-600">{c.semester || 'Semester 1'}</td>
                   <td className="px-5 py-3.5 font-medium text-ink-900">{c.name}</td>
                   <td className="px-5 py-3.5 text-ink-600">{c.credits}</td>
                   <td className="px-5 py-3.5">
                     <span className="rounded-full bg-ink-100 px-2.5 py-1 text-xs font-semibold text-ink-700">{c.letter_grade}</span>
                   </td>
                   <td className="px-5 py-3.5 tabular-nums text-ink-600">
-                    {(GRADE_POINTS[c.letter_grade] ?? 0).toFixed(1)}
+                    {(COUNTRY_GRADE_POINTS[(c.country as 'US' | 'IN') || 'US'][c.letter_grade] ?? 0).toFixed(1)}
                   </td>
                   <td className="px-5 py-3.5 text-right">
                     <button
@@ -136,6 +159,10 @@ export default function GpaPage() {
             <input id="course-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Calculus II" className="input-base" autoFocus />
           </div>
           <div className="grid grid-cols-2 gap-3">
+            <div><label className="label-base" htmlFor="course-country">Country / scale</label><select id="course-country" className="input-base" value={country} onChange={(e) => { const next = e.target.value as 'US' | 'IN'; setCountry(next); setGrade(Object.keys(COUNTRY_GRADE_POINTS[next])[0]); }}><option value="US">USA · 4.0</option><option value="IN">India · 10.0</option></select></div>
+            <div><label className="label-base" htmlFor="course-semester">Semester</label><input id="course-semester" value={semester} onChange={(e) => setSemester(e.target.value)} className="input-base" placeholder="e.g. Fall 2026" /></div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="label-base" htmlFor="course-credits">Credits</label>
               <input id="course-credits" type="number" min="0.5" step="0.5" value={credits} onChange={(e) => setCredits(e.target.value)} className="input-base" />
@@ -143,7 +170,7 @@ export default function GpaPage() {
             <div>
               <label className="label-base" htmlFor="course-grade">Grade</label>
               <select id="course-grade" value={grade} onChange={(e) => setGrade(e.target.value)} className="input-base">
-                {GRADE_OPTIONS.map((g) => (
+                {gradeOptions.map((g) => (
                   <option key={g} value={g}>{g}</option>
                 ))}
               </select>
@@ -152,7 +179,7 @@ export default function GpaPage() {
           {saveError && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">{saveError}</p>}
           <button
             onClick={() => void handleAdd()}
-            disabled={!name.trim() || saving}
+            disabled={!name.trim() || saving || !programId}
             className="w-full rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-700 disabled:opacity-40"
           >
             {saving ? 'Saving…' : 'Add course'}

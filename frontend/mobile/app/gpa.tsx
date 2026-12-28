@@ -2,46 +2,56 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'expo-router';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { apiFetch } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
 
-const GRADES: Record<string, number> = { 'A+': 4, A: 4, 'A-': 3.7, 'B+': 3.3, B: 3, 'B-': 2.7, 'C+': 2.3, C: 2, 'C-': 1.7, 'D+': 1.3, D: 1, F: 0 };
-const GRADE_OPTIONS = Object.keys(GRADES);
-type Course = { id: string; name: string; credits: number; letter_grade: string };
+const GRADE_POINTS: Record<string, Record<string, number>> = { US: { 'A+': 4, A: 4, 'A-': 3.7, 'B+': 3.3, B: 3, 'B-': 2.7, 'C+': 2.3, C: 2, 'C-': 1.7, 'D+': 1.3, D: 1, F: 0 }, IN: { O: 10, 'A+': 9, A: 8, 'B+': 7, B: 6, C: 5, P: 4, F: 0 } };
+type Course = { id: string; name: string; credits: number; letter_grade: string; country: string; semester: string; program_id: string | null };
+type Program = { id: string; name: string; country: 'US'|'IN' };
 
 export default function Gpa() {
   const router = useRouter();
+  const { user } = useAuth();
   const [courses, setCourses] = useState<Course[]>([]);
+  const [programs, setPrograms] = useState<Program[]>([]); const [programId, setProgramId] = useState(''); const [programName, setProgramName] = useState('');
   const [name, setName] = useState('');
   const [credits, setCredits] = useState('3');
   const [grade, setGrade] = useState('A');
+  const [country, setCountry] = useState<'US' | 'IN'>('US');
+  const [semester, setSemester] = useState('Semester 1');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
-    try { setCourses(await (await apiFetch('/api/gpa_courses?order_by=created_at%3Aasc')).json()); }
+    try { const [courseResponse,programResponse]=await Promise.all([apiFetch('/api/gpa_courses?order_by=created_at%3Aasc'),apiFetch('/api/study_programs?order_by=created_at%3Aasc')]);const rows=await courseResponse.json();const list=await programResponse.json();setCourses(rows);setPrograms(list);if(!programId&&list.length){setProgramId(list[0].id);setCountry(list[0].country);} }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not load your courses.'); }
     finally { setLoading(false); }
-  }, []);
+  }, [programId]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (user?.country) setCountry(user.country); }, [user?.country]);
 
   const totals = useMemo(() => {
-    const creditTotal = courses.reduce((sum, course) => sum + Number(course.credits), 0);
-    const points = courses.reduce((sum, course) => sum + Number(course.credits) * (GRADES[course.letter_grade] ?? 0), 0);
-    return { credits: creditTotal, gpa: creditTotal ? points / creditTotal : 0 };
-  }, [courses]);
-  const label = totals.gpa >= 3.7 ? 'Excellent standing' : totals.gpa >= 3.3 ? 'Very good progress' : totals.gpa >= 3 ? 'Good progress' : totals.gpa >= 2 ? 'Satisfactory' : courses.length ? 'Keep building' : 'Your semester starts here';
+    const selected = courses.filter(c => c.program_id === programId);
+    const points = selected.reduce((sum, course) => sum + Number(course.credits) * (GRADE_POINTS[country][course.letter_grade] ?? 0), 0);
+    const selectedCredits = selected.reduce((sum, c) => sum + Number(c.credits), 0);
+    return { credits: selectedCredits, gpa: selectedCredits ? points / selectedCredits : 0, scale: country === 'IN' ? 10 : 4 };
+  }, [courses, country, programId]);
+  const normalizedGpa = totals.gpa / totals.scale;
+  const selectedCourses = courses.filter(c => c.program_id === programId);
+  const label = normalizedGpa >= .925 ? 'Excellent standing' : normalizedGpa >= .825 ? 'Very good progress' : normalizedGpa >= .75 ? 'Good progress' : normalizedGpa >= .5 ? 'Satisfactory' : selectedCourses.length ? 'Keep building' : 'Your semester starts here';
 
   const addCourse = async () => {
     const parsedCredits = Number(credits);
     if (!name.trim() || !Number.isFinite(parsedCredits) || parsedCredits <= 0) { setError('Enter a course name and positive credits.'); return; }
     setSaving(true); setError('');
     try {
-      await apiFetch('/api/gpa_courses', { method: 'POST', body: JSON.stringify({ name: name.trim(), credits: parsedCredits, letter_grade: grade }) });
+      await apiFetch('/api/gpa_courses', { method: 'POST', body: JSON.stringify({ name: name.trim(), credits: parsedCredits, letter_grade: grade, country, program_id: programId, semester: semester.trim() || 'Unassigned' }) });
       setName(''); setCredits('3'); setGrade('A'); await load();
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not add this course.'); }
     finally { setSaving(false); }
   };
+  const addProgram=async()=>{if(!programName.trim())return;try{const r=await apiFetch('/api/study_programs',{method:'POST',body:JSON.stringify({name:programName.trim(),country:user?.country||'US',degree:''})});const created=await r.json();if(!r.ok)throw Error(created.detail);setPrograms(p=>[...p,...created]);setProgramId(created[0].id);setCountry(created[0].country);setProgramName('');}catch(e){setError(e instanceof Error?e.message:'Could not add program.');}};
   const removeCourse = async (id: string) => {
     try { await apiFetch(`/api/gpa_courses?id=${encodeURIComponent(id)}`, { method: 'DELETE' }); setCourses((current) => current.filter((course) => course.id !== id)); }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not remove this course.'); }
@@ -50,18 +60,19 @@ export default function Gpa() {
   return <ScrollView style={styles.page} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
     <Pressable accessibilityRole="button" onPress={() => router.canGoBack() ? router.back() : router.replace('/home')} style={styles.back}><Text style={styles.backArrow}>‹</Text><Text style={styles.backText}>YOUR STUDY SPACE</Text></Pressable>
     <View style={styles.titleRow}><View style={styles.titleIcon}><Text style={styles.titleIconText}>∑</Text></View><View><Text style={styles.title}>GPA Calculator</Text><Text style={styles.subtitle}>Keep your semester in perspective.</Text></View></View>
-    <View style={styles.hero}><Text style={styles.heroEyebrow}>CUMULATIVE GPA</Text><View style={styles.gpaRow}><Text style={styles.gpaNumber}>{totals.gpa.toFixed(2)}</Text><Text style={styles.gpaScale}>/ 4.00</Text></View><Text style={styles.gpaLabel}>{label}</Text><View style={styles.heroRule} /><View style={styles.heroStats}><View><Text style={styles.heroStatValue}>{totals.credits}</Text><Text style={styles.heroStatLabel}>CREDITS</Text></View><View style={styles.heroStatDivider} /><View><Text style={styles.heroStatValue}>{courses.length}</Text><Text style={styles.heroStatLabel}>COURSES</Text></View></View></View>
+    <View style={styles.hero}><Text style={styles.heroEyebrow}>CUMULATIVE GPA · {country === 'IN' ? 'INDIA' : 'USA'}</Text><View style={styles.gpaRow}><Text style={styles.gpaNumber}>{totals.gpa.toFixed(2)}</Text><Text style={styles.gpaScale}>/ {totals.scale}.00</Text></View><Text style={styles.gpaLabel}>{label}</Text><View style={styles.heroRule} /><View style={styles.heroStats}><View><Text style={styles.heroStatValue}>{totals.credits}</Text><Text style={styles.heroStatLabel}>CREDITS</Text></View><View style={styles.heroStatDivider} /><View><Text style={styles.heroStatValue}>{selectedCourses.length}</Text><Text style={styles.heroStatLabel}>COURSES</Text></View></View></View>
 
-    <View style={styles.form}><Text style={styles.formTitle}>Add a course</Text><TextInput value={name} onChangeText={setName} placeholder="Course name" placeholderTextColor="#9aa7a1" style={styles.nameInput} />
-      <View style={styles.fields}><View style={styles.field}><Text style={styles.fieldLabel}>CREDITS</Text><TextInput value={credits} onChangeText={setCredits} keyboardType="decimal-pad" placeholder="3" placeholderTextColor="#9aa7a1" style={styles.creditsInput} /></View><View style={[styles.field, styles.gradeField]}><Text style={styles.fieldLabel}>GRADE</Text><View style={styles.gradeChoices}>{GRADE_OPTIONS.map((option) => <Pressable key={option} onPress={() => setGrade(option)} style={[styles.gradeOption, grade === option && styles.gradeSelected]}><Text style={[styles.gradeOptionText, grade === option && styles.gradeSelectedText]}>{option}</Text></Pressable>)}</View></View></View>
+    {Array.from(new Set(courses.filter(c => c.program_id === programId).map(c => c.semester || 'Semester 1'))).map(semesterName => { const entries = courses.filter(c => c.program_id === programId && (c.semester || 'Semester 1') === semesterName); const cr = entries.reduce((sum,c)=>sum+Number(c.credits),0); const pts = entries.reduce((sum,c)=>sum+Number(c.credits)*(GRADE_POINTS[country][c.letter_grade]??0),0); return <View key={semesterName} style={{backgroundColor:'#fff',padding:12,borderRadius:14,marginTop:10}}><Text style={{fontWeight:'800',color:'#18332a'}}>{semesterName}</Text><Text style={{color:'#71827a',marginTop:3}}>Semester GPA: {cr?(pts/cr).toFixed(2):'0.00'} / {country==='IN'?'10':'4'}</Text></View>; })}
+    <View style={styles.form}><Text style={styles.formTitle}>Program · {programs.find(p=>p.id===programId)?.name || 'Choose a program'}</Text><View style={styles.gradeChoices}>{programs.map(p=><Pressable key={p.id} onPress={()=>{setProgramId(p.id);setCountry(p.country);}} style={[styles.gradeOption,programId===p.id&&styles.gradeSelected]}><Text style={[styles.gradeOptionText,programId===p.id&&styles.gradeSelectedText]}>{p.name}</Text></Pressable>)}</View><TextInput value={programName} onChangeText={setProgramName} placeholder="Add another program" placeholderTextColor="#9aa7a1" style={[styles.nameInput,{marginTop:8}]} /><Pressable onPress={()=>void addProgram()} style={styles.addButton}><Text style={styles.addButtonText}>＋ Add program</Text></Pressable><Text style={styles.formTitle}>Add a subject · {country === 'IN' ? 'India 10-point scale' : 'USA 4-point scale'}</Text><TextInput value={semester} onChangeText={setSemester} placeholder="Semester (e.g. Fall 2026)" placeholderTextColor="#9aa7a1" style={styles.nameInput} /><TextInput value={name} onChangeText={setName} placeholder="Subject name" placeholderTextColor="#9aa7a1" style={styles.nameInput} />
+      <View style={styles.fields}><View style={styles.field}><Text style={styles.fieldLabel}>CREDITS</Text><TextInput value={credits} onChangeText={setCredits} keyboardType="decimal-pad" placeholder="3" placeholderTextColor="#9aa7a1" style={styles.creditsInput} /></View><View style={[styles.field, styles.gradeField]}><Text style={styles.fieldLabel}>GRADE</Text><View style={styles.gradeChoices}>{Object.keys(GRADE_POINTS[country]).map((option) => <Pressable key={option} onPress={() => setGrade(option)} style={[styles.gradeOption, grade === option && styles.gradeSelected]}><Text style={[styles.gradeOptionText, grade === option && styles.gradeSelectedText]}>{option}</Text></Pressable>)}</View></View></View>
       {!!error && <Text style={styles.error}>{error}</Text>}
-      <Pressable accessibilityRole="button" disabled={!name.trim() || saving} onPress={() => void addCourse()} style={[styles.addButton, (!name.trim() || saving) && styles.disabled]}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.addButtonText}>＋  Add course</Text>}</Pressable>
+      <Pressable accessibilityRole="button" disabled={!name.trim() || saving || !programId} onPress={() => void addCourse()} style={[styles.addButton, (!name.trim() || saving || !programId) && styles.disabled]}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.addButtonText}>＋  Add course</Text>}</Pressable>
     </View>
 
     <View style={styles.courseHeader}><Text style={styles.courseTitle}>Your courses</Text>{loading && <ActivityIndicator size="small" color="#0f766e" />}</View>
     {!loading && courses.length === 0 && <View style={styles.empty}><Text style={styles.emptyTitle}>No courses yet</Text><Text style={styles.emptyText}>Add a course above to start calculating your GPA.</Text></View>}
-    {courses.map((course) => <View key={course.id} style={styles.courseCard}><View style={styles.courseAvatar}><Text style={styles.courseAvatarText}>{course.name.trim().charAt(0).toUpperCase()}</Text></View><View style={styles.courseCopy}><Text numberOfLines={1} style={styles.courseName}>{course.name}</Text><Text style={styles.courseMeta}>{course.credits} credits · {GRADES[course.letter_grade]?.toFixed(1) ?? '0.0'} grade points</Text></View><View style={styles.courseGrade}><Text style={styles.courseGradeText}>{course.letter_grade}</Text></View><Pressable accessibilityRole="button" accessibilityLabel={`Remove ${course.name}`} onPress={() => void removeCourse(course.id)} style={styles.removeButton}><Text style={styles.removeText}>×</Text></Pressable></View>)}
-    <Text style={styles.note}>Uses the same 4.0 grade-point scale as NoteLoop on the web.</Text>
+    {courses.filter(c => c.program_id === programId).map((course) => <View key={course.id} style={styles.courseCard}><View style={styles.courseAvatar}><Text style={styles.courseAvatarText}>{course.name.trim().charAt(0).toUpperCase()}</Text></View><View style={styles.courseCopy}><Text numberOfLines={1} style={styles.courseName}>{course.name}</Text><Text style={styles.courseMeta}>{course.semester} · {course.credits} credits · {GRADE_POINTS[country][course.letter_grade]?.toFixed(1) ?? '0.0'} grade points</Text></View><View style={styles.courseGrade}><Text style={styles.courseGradeText}>{course.letter_grade}</Text></View><Pressable accessibilityRole="button" accessibilityLabel={`Remove ${course.name}`} onPress={() => void removeCourse(course.id)} style={styles.removeButton}><Text style={styles.removeText}>×</Text></Pressable></View>)}
+    <Text style={styles.note}>Grade points use your account country scale.</Text>
   </ScrollView>;
 }
 

@@ -5,11 +5,15 @@ import { useAuth } from '@/lib/auth';
 
 export default function SignUp() {
   const { signUp } = useAuth(); const router = useRouter();
-  const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
-  const submit = async () => { setBusy(true); setError(''); try { await signUp(email.trim(), password); router.replace('/home'); } catch (reason) { setError(reason instanceof Error ? reason.message : 'Please try again.'); } finally { setBusy(false); } };
+  const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [fullName, setFullName] = useState(''); const [course, setCourse] = useState(''); const [occupation, setOccupation] = useState('Student'); const [country, setCountry] = useState<'US'|'IN'>('US'); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
+  const submit = async () => { setBusy(true); setError(''); try { await signUp(email.trim(), password, { full_name: fullName, course_of_study: course, occupation, country }); router.replace('/home'); } catch (reason) { setError(reason instanceof Error ? reason.message : 'Please try again.'); } finally { setBusy(false); } };
   return <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === 'ios' ? 'padding' : undefined}><View style={styles.card}>
     <View style={styles.brand}><Text style={styles.cap}>✦</Text><Text style={styles.brandText}>NoteLoop</Text></View>
     <Text style={styles.title}>Create your account</Text><Text style={styles.subtitle}>Your study space, synced to your account.</Text>
+    <Text style={styles.label}>Name</Text><TextInput style={styles.input} value={fullName} onChangeText={setFullName} />
+    <Text style={styles.label}>Course / major</Text><TextInput style={styles.input} value={course} onChangeText={setCourse} placeholder="e.g. Computer Science" />
+    <Text style={styles.label}>Country GPA scale</Text><View style={{flexDirection:'row',gap:8}}>{(['US','IN'] as const).map(c=><Pressable key={c} onPress={()=>setCountry(c)} style={[styles.input,{flex:1,alignItems:'center',justifyContent:'center',backgroundColor:country===c?'#e8f5f0':'#fff'}]}><Text>{c==='US'?'USA · 4.0':'India · 10.0'}</Text></Pressable>)}</View>
+    <Text style={styles.label}>Occupation</Text><TextInput style={styles.input} value={occupation} onChangeText={setOccupation} />
     <Text style={styles.label}>Email</Text><TextInput style={styles.input} autoCapitalize="none" autoComplete="email" keyboardType="email-address" placeholder="you@example.com" value={email} onChangeText={setEmail} />
     <Text style={styles.label}>Password</Text><TextInput style={styles.input} secureTextEntry autoComplete="new-password" placeholder="At least 8 characters" value={password} onChangeText={setPassword} />
     {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}

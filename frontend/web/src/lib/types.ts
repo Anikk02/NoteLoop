@@ -98,5 +98,8 @@ export interface GpaCourseRow {
   name: string;
   credits: number;
   letter_grade: string;
+  country: string;
+  semester: string;
+  program_id: string | null;
   created_at: string;
 }

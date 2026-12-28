@@ -4,7 +4,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 from ..dependencies import get_db
-from ..models import TABLES, ChatMessage, Document, User
+from ..models import TABLES, ChatMessage, Document, GpaCourse, StudyProgram, User
 from ..security import get_current_user
 
 router = APIRouter(prefix="/api", tags=["study data"])
@@ -31,6 +31,9 @@ def coerce_value(model, key: str, value: Any):
 def list_rows(table: str, request: Request, order_by: str | None = None, limit: int = Query(500, ge=1, le=2000), include_count: bool = False, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     model = TABLES.get(table)
     if not model: raise HTTPException(404, "Unknown table")
+    if model is StudyProgram and not db.scalar(select(StudyProgram.id).where(StudyProgram.owner_id == user.id)) and user.course_of_study.strip():
+        db.add(StudyProgram(owner_id=user.id, name=user.course_of_study.strip(), country=user.country))
+        db.commit()
     query = select(model)
     if table == "rubrics": query = query.where(or_(model.owner_id == user.id, model.owner_id.is_(None)))
     elif hasattr(model, "owner_id"): query = query.where(model.owner_id == user.id)
@@ -56,6 +59,10 @@ def create_rows(table: str, payload: Any = Body(...), db: Session = Depends(get_
     for item in batch:
         if not isinstance(item, dict): raise HTTPException(422, "Rows must be JSON objects")
         data = {key: coerce_value(model, key, value) for key, value in item.items() if key in allowed}
+        if model is GpaCourse and not data.get("program_id"):
+            raise HTTPException(422, "Choose or create a study program before adding a subject")
+        if model is GpaCourse and data.get("program_id") and not db.scalar(select(StudyProgram.id).where(StudyProgram.id == data["program_id"], StudyProgram.owner_id == user.id)):
+            raise HTTPException(404, "Study program not found")
         if hasattr(model, "owner_id"): data["owner_id"] = user.id
         row = model(**data); db.add(row); created.append(row)
     db.commit()
@@ -72,6 +79,8 @@ def update_row(table: str, payload: dict = Body(...), id: str | None = None, db:
     allowed = {column.name for column in model.__table__.columns} - {"id", "created_at", "owner_id"}
     for key, value in payload.items():
         if key in allowed: setattr(row, key, coerce_value(model, key, value))
+    if model is GpaCourse and row.program_id and not db.scalar(select(StudyProgram.id).where(StudyProgram.id == row.program_id, StudyProgram.owner_id == user.id)):
+        raise HTTPException(404, "Study program not found")
     db.commit(); db.refresh(row)
     return [row_values(row)]
 

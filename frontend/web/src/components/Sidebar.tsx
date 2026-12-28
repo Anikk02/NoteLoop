@@ -9,6 +9,7 @@ import {
   ListTodo,
   LayoutDashboard,
   Layers3,
+  UserRound,
   X,
 } from 'lucide-react';
 
@@ -27,6 +28,7 @@ const NAV = [
   { to: '/app/notes', label: 'Notes', icon: NotebookPen },
   { to: '/app/gpa', label: 'GPA Calculator', icon: Calculator },
   { to: '/app/practice', label: 'Practice & Focus', icon: Layers3 },
+  { to: '/app/profile', label: 'Profile', icon: UserRound },
 ];
 
 export default function Sidebar({ open, onClose, mobile }: Props) {

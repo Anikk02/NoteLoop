@@ -14,6 +14,7 @@ import TimetablePage from '@/pages/TimetablePage';
 import NotesPage from '@/pages/NotesPage';
 import GpaPage from '@/pages/GpaPage';
 import PracticePage from '@/pages/PracticePage';
+import ProfilePage from '@/pages/ProfilePage';
 
 function AppLayout() {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -34,6 +35,7 @@ function AppLayout() {
             <Route path="/notes" element={<NotesPage />} />
             <Route path="/gpa" element={<GpaPage />} />
             <Route path="/practice" element={<PracticePage />} />
+            <Route path="/profile" element={<ProfilePage />} />
             <Route path="*" element={<Navigate to="/app" replace />} />
           </Routes>
         </main>
