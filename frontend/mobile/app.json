@@ -48,7 +48,7 @@
         "expo-notifications",
         {
           "color": "#0f766e",
-          "defaultChannel": "study-reminders"
+          "defaultChannel": "study-reminders-v2"
         }
       ],
       "./plugins/with-android-build-archs"

@@ -7,8 +7,8 @@ const DAY_NUMBERS: Record<string, number> = { Sunday: 1, Monday: 2, Tuesday: 3, 
 
 export async function ensureReminderPermission() {
   if (process.env.EXPO_OS === 'android') {
-    await Notifications.setNotificationChannelAsync('study-reminders', {
-      name: 'Study reminders', importance: Notifications.AndroidImportance.HIGH, vibrationPattern: [0, 250, 150, 250], lightColor: '#0f766e',
+    await Notifications.setNotificationChannelAsync('study-reminders-v2', {
+      name: 'Study reminders', importance: Notifications.AndroidImportance.HIGH, sound: 'default', vibrationPattern: [0, 250, 150, 250], lightColor: '#0f766e',
     });
   }
   const current = await Notifications.getPermissionsAsync();
@@ -30,7 +30,7 @@ export async function scheduleTaskReminder(task: ReminderTask) {
   if (!(await ensureReminderPermission())) return;
   await Notifications.scheduleNotificationAsync({
     content: { title: task.course ? `Assignment · ${task.course}` : 'Assignment reminder', body: `“${task.title}” is due.`, data: { entityType: 'task', entityId: task.id }, sound: 'default' },
-    trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date, ...(process.env.EXPO_OS === 'android' ? { channelId: 'study-reminders' } : {}) },
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date, ...(process.env.EXPO_OS === 'android' ? { channelId: 'study-reminders-v2' } : {}) },
   });
 }
 
@@ -46,7 +46,7 @@ export async function scheduleClassReminder(event: ReminderClass) {
   const weekday = ((DAY_NUMBERS[event.day] - 1 + dayOffset + 7) % 7) + 1;
   await Notifications.scheduleNotificationAsync({
     content: { title: 'Class coming up', body: `${event.title}${event.location ? ` · ${event.location}` : ''} starts in ${event.reminder_minutes_before} minutes.`, data: { entityType: 'class', entityId: event.id }, sound: 'default' },
-    trigger: { type: Notifications.SchedulableTriggerInputTypes.WEEKLY, weekday, hour: Math.floor(minuteOfDay / 60), minute: minuteOfDay % 60, ...(process.env.EXPO_OS === 'android' ? { channelId: 'study-reminders' } : {}) },
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.WEEKLY, weekday, hour: Math.floor(minuteOfDay / 60), minute: minuteOfDay % 60, ...(process.env.EXPO_OS === 'android' ? { channelId: 'study-reminders-v2' } : {}) },
   });
 }
 
