@@ -143,8 +143,7 @@ async def parse_syllabus(body: SourceRequest, db: Session = Depends(get_db), use
     return parsed
 
 
-@router.post("/solve-image")
-async def solve_image(body: ImageSolveRequest, user: User = Depends(get_current_user)):
+def validate_image_payload(body: ImageSolveRequest) -> dict[str, str]:
     if body.mime_type not in {"image/jpeg", "image/png", "image/webp"}:
         raise HTTPException(415, "Use a JPG, PNG, or WebP image.")
     try:
@@ -153,7 +152,46 @@ async def solve_image(body: ImageSolveRequest, user: User = Depends(get_current_
         raise HTTPException(422, "The uploaded image is not valid base64.") from None
     if len(data) > 8 * 1024 * 1024:
         raise HTTPException(413, "Image must be under 8 MB.")
-    text = await generate(f"You are a careful study tutor. Read the provided image, transcribe relevant text or equations, then answer this request clearly and step by step. If anything is unclear, say what cannot be read. User request: {body.question}. Return JSON {{\"answer\":\"...\"}}.", image={"mime_type": body.mime_type, "data": base64.b64encode(data).decode("ascii")})
+    return {"mime_type": body.mime_type, "data": base64.b64encode(data).decode("ascii")}
+
+
+@router.post("/summary-image")
+async def audio_summary_image(body: ImageSolveRequest, user: User = Depends(get_current_user)):
+    image = validate_image_payload(body)
+    text = await generate(
+        "Read the provided photo (whiteboard notes, slides, textbook page, or handout) carefully. "
+        "Write a short spoken audio recap (about 1 to 2 minutes) explaining the key ideas shown in natural, "
+        "clear sentences without headings, markdown, or LaTeX. If anything is unreadable, mention it briefly. "
+        "Return JSON {\"title\":\"short descriptive title\",\"summary\":\"...\"}.",
+        image=image,
+    )
+    parsed = parse_json(text)
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("summary"), str):
+        raise HTTPException(502, "Gemini could not create a recap from this image.")
+    return {"title": str(parsed.get("title") or "Photo recap").strip(), "summary": parsed["summary"].strip()}
+
+
+@router.post("/syllabus-image")
+async def parse_syllabus_image(body: ImageSolveRequest, user: User = Depends(get_current_user)):
+    image = validate_image_payload(body)
+    parsed = parse_json(await generate(
+        "Read the provided photo (whiteboard schedule, syllabus handout, notice board, or class timetable). "
+        "Extract only explicitly stated upcoming assignments, exams, deadlines, and recurring class schedule items. "
+        "Never invent dates or times. Use ISO dates YYYY-MM-DD and 24-hour times HH:MM. "
+        "Return JSON {\"tasks\":[{\"title\":\"...\",\"course\":\"...\",\"due_date\":\"YYYY-MM-DD or null\",\"priority\":\"low|medium|high\"}],"
+        "\"classes\":[{\"title\":\"...\",\"day\":\"Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday\",\"start_time\":\"HH:MM\",\"end_time\":\"HH:MM\",\"location\":\"...\"}]}. "
+        "If a year is absent, use the next future occurrence of the stated month/day.",
+        image=image,
+    ))
+    if not isinstance(parsed, dict):
+        raise HTTPException(502, "Gemini could not extract schedule details from this image.")
+    return {"tasks": parsed.get("tasks") if isinstance(parsed.get("tasks"), list) else [], "classes": parsed.get("classes") if isinstance(parsed.get("classes"), list) else []}
+
+
+@router.post("/solve-image")
+async def solve_image(body: ImageSolveRequest, user: User = Depends(get_current_user)):
+    image = validate_image_payload(body)
+    text = await generate(f"You are a careful study tutor. Read the provided image, transcribe relevant text or equations, then answer this request clearly and step by step. Use simple readable headings, bullet points, and bold key terms. Do not use LaTeX $...$ delimiters; write math with plain readable Unicode symbols (for example ×, ·, ², ³, ₁, ₂, →, ≤, ≥, √, Σ). If anything is unclear, say what cannot be read. User request: {body.question}. Return JSON {{\"answer\":\"...\"}}.", image=image)
     parsed = parse_json(text)
     if not isinstance(parsed, dict) or not isinstance(parsed.get("answer"), str):
         raise HTTPException(502, "Gemini could not read this image.")

@@ -9,6 +9,9 @@ import {
   ListTodo,
   LayoutDashboard,
   Layers3,
+  AudioLines,
+  CalendarPlus,
+  Camera,
   UserRound,
   X,
 } from 'lucide-react';
@@ -28,6 +31,9 @@ const NAV = [
   { to: '/app/notes', label: 'Notes', icon: NotebookPen },
   { to: '/app/gpa', label: 'GPA Calculator', icon: Calculator },
   { to: '/app/practice', label: 'Practice & Focus', icon: Layers3 },
+  { to: '/app/audio-recap', label: 'Audio Recap', icon: AudioLines },
+  { to: '/app/syllabus', label: 'Syllabus to Plan', icon: CalendarPlus },
+  { to: '/app/snap-solve', label: 'Snap to Solve', icon: Camera },
   { to: '/app/profile', label: 'Profile', icon: UserRound },
 ];
 

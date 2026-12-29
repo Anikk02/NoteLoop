@@ -14,6 +14,9 @@ import TimetablePage from '@/pages/TimetablePage';
 import NotesPage from '@/pages/NotesPage';
 import GpaPage from '@/pages/GpaPage';
 import PracticePage from '@/pages/PracticePage';
+import AudioRecapPage from '@/pages/AudioRecapPage';
+import SyllabusPage from '@/pages/SyllabusPage';
+import SnapSolvePage from '@/pages/SnapSolvePage';
 import ProfilePage from '@/pages/ProfilePage';
 
 function AppLayout() {
@@ -35,6 +38,9 @@ function AppLayout() {
             <Route path="/notes" element={<NotesPage />} />
             <Route path="/gpa" element={<GpaPage />} />
             <Route path="/practice" element={<PracticePage />} />
+            <Route path="/audio-recap" element={<AudioRecapPage />} />
+            <Route path="/syllabus" element={<SyllabusPage />} />
+            <Route path="/snap-solve" element={<SnapSolvePage />} />
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="*" element={<Navigate to="/app" replace />} />
           </Routes>

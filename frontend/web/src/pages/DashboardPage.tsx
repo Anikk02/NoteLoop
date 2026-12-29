@@ -13,6 +13,9 @@ import {
   Clock,
   Calculator,
   BrainCircuit,
+  AudioLines,
+  CalendarPlus,
+  Camera,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import type { TaskRow, NoteRow, DocumentRow, ScheduleEventRow } from '@/lib/types';
@@ -42,6 +45,9 @@ const QUICK_ACTIONS = [
   { to: '/app/notes', label: 'Write a note', icon: NotebookPen, tint: 'bg-rose-50 text-rose-600' },
   { to: '/app/gpa', label: 'Calculate GPA', icon: Calculator, tint: 'bg-teal-50 text-teal-600' },
   { to: '/app/practice', label: 'Practice & focus', icon: BrainCircuit, tint: 'bg-brand-50 text-brand-600' },
+  { to: '/app/audio-recap', label: 'Audio recap', icon: AudioLines, tint: 'bg-sky-50 text-sky-600' },
+  { to: '/app/syllabus', label: 'Syllabus to plan', icon: CalendarPlus, tint: 'bg-violet-50 text-violet-600' },
+  { to: '/app/snap-solve', label: 'Snap to solve', icon: Camera, tint: 'bg-emerald-50 text-emerald-600' },
 ];
 
 export default function DashboardPage() {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { createAudioPlayer, useAudioStream, requestRecordingPermissionsAsync } from 'expo-audio';
+import { createAudioPlayer, useAudioStream, requestRecordingPermissionsAsync, setAudioModeAsync } from 'expo-audio';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Speech from 'expo-speech';
 import { ActivityIndicator, Animated, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -27,14 +27,16 @@ function toBase64(bytes: Uint8Array) {
 }
 
 function fromBase64(encoded: string) {
+  const clean = encoded.replace(/\s+/g, '');
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  const bytes = new Uint8Array(Math.floor(encoded.length * 3 / 4) - (encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0));
+  const bytes = new Uint8Array(Math.floor(clean.length * 3 / 4) - (clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0));
   let output = 0;
-  for (let index = 0; index < encoded.length; index += 4) {
-    const a = alphabet.indexOf(encoded[index]);
-    const b = alphabet.indexOf(encoded[index + 1]);
-    const c = encoded[index + 2] === '=' ? 0 : alphabet.indexOf(encoded[index + 2]);
-    const d = encoded[index + 3] === '=' ? 0 : alphabet.indexOf(encoded[index + 3]);
+  for (let index = 0; index < clean.length; index += 4) {
+    const a = alphabet.indexOf(clean[index]);
+    const b = alphabet.indexOf(clean[index + 1]);
+    const c = clean[index + 2] === '=' ? 0 : alphabet.indexOf(clean[index + 2]);
+    const d = clean[index + 3] === '=' ? 0 : alphabet.indexOf(clean[index + 3]);
+    if (a < 0 || b < 0 || c < 0 || d < 0) continue;
     if (output < bytes.length) bytes[output++] = (a << 2) | (b >> 4);
     if (output < bytes.length) bytes[output++] = ((b & 15) << 4) | (c >> 2);
     if (output < bytes.length) bytes[output++] = ((c & 3) << 6) | d;
@@ -43,7 +45,8 @@ function fromBase64(encoded: string) {
 }
 
 function pcmWavBase64(chunks: Uint8Array[], sampleRate: number) {
-  const pcmLength = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  const rawLength = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  const pcmLength = rawLength - (rawLength % 2);
   const wav = new Uint8Array(44 + pcmLength);
   const view = new DataView(wav.buffer);
   const writeAscii = (offset: number, value: string) => { for (let index = 0; index < value.length; index++) wav[offset + index] = value.charCodeAt(index); };
@@ -52,8 +55,24 @@ function pcmWavBase64(chunks: Uint8Array[], sampleRate: number) {
   view.setUint16(22, 1, true); view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true);
   view.setUint16(32, 2, true); view.setUint16(34, 16, true); writeAscii(36, 'data'); view.setUint32(40, pcmLength, true);
   let offset = 44;
-  for (const chunk of chunks) { wav.set(chunk, offset); offset += chunk.length; }
+  let remaining = pcmLength;
+  for (const chunk of chunks) {
+    if (remaining <= 0) break;
+    const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
+    wav.set(slice, offset);
+    offset += slice.length;
+    remaining -= slice.length;
+  }
   return toBase64(wav);
+}
+
+async function setPlaybackAudioMode() {
+  await setAudioModeAsync({
+    playsInSilentMode: true,
+    allowsRecording: false,
+    shouldRouteThroughEarpiece: false,
+    interruptionMode: 'doNotMix',
+  }).catch(() => undefined);
 }
 
 async function playPcmResponse(chunks: Uint8Array[], sampleRate: number, registerCancel: (cancel: () => void) => void) {
@@ -62,7 +81,10 @@ async function playPcmResponse(chunks: Uint8Array[], sampleRate: number, registe
   if (!cacheDirectory) throw new Error('Audio cache is unavailable on this device.');
   const uri = `${cacheDirectory}gemini-live-${Date.now()}.wav`;
   await FileSystem.writeAsStringAsync(uri, pcmWavBase64(chunks, sampleRate), { encoding: FileSystem.EncodingType.Base64 });
-  const player = createAudioPlayer(uri);
+  await setPlaybackAudioMode();
+  const player = createAudioPlayer({ uri });
+  player.muted = false;
+  player.volume = 1.0;
   try {
     await new Promise<void>((resolve, reject) => {
       let settled = false;
@@ -121,6 +143,7 @@ export default function LiveTutor() {
   const statusRef = useRef<'idle' | 'connecting' | 'listening' | 'speaking' | 'error'>('idle');
   const [status, setStatus] = useState<'idle' | 'connecting' | 'listening' | 'speaking' | 'error'>('idle');
   const [connectHint, setConnectHint] = useState('Getting your microphone and PDF ready');
+  const [speakHint, setSpeakHint] = useState('Preparing spoken response…');
   const [messages, setMessages] = useState<Line[]>([]);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState('');
@@ -150,6 +173,12 @@ export default function LiveTutor() {
     const permission = await requestRecordingPermissionsAsync();
     if (expectedSocket && socketRef.current !== expectedSocket) return;
     if (!permission.granted) throw new Error('Microphone permission is required for the voice tutor.');
+    await setAudioModeAsync({
+      playsInSilentMode: true,
+      allowsRecording: true,
+      shouldRouteThroughEarpiece: false,
+      interruptionMode: 'doNotMix',
+    }).catch(() => undefined);
     activeRef.current = true;
     await stream.start();
     if (expectedSocket && socketRef.current !== expectedSocket) {
@@ -252,22 +281,34 @@ export default function LiveTutor() {
         for (const part of server.modelTurn?.parts ?? []) {
           const encoded = part.inlineData?.data;
           if (!encoded) continue;
-          if (!outputStartedRef.current) { outputStartedRef.current = true; setStatus('speaking'); void stopMic(); }
+          if (!outputStartedRef.current) {
+            outputStartedRef.current = true;
+            setSpeakHint('Preparing spoken answer…');
+            setStatus('speaking');
+            void stopMic();
+          }
           const sampleRate = Number(part.inlineData?.mimeType?.match(/rate=(\d+)/)?.[1] || 24000);
           outputSampleRateRef.current = sampleRate;
           responseAudioRef.current.push(fromBase64(encoded));
         }
         if (server.turnComplete && !finishingRef.current) {
           finishingRef.current = true;
-          void stopMic();
           setStatus('speaking');
           void (async () => {
+            await stopMic();
             const answer = responseRef.current.trim();
+            setSpeakHint('Explaining the answer from your PDF');
+            const speakFallback = async () => {
+              await setPlaybackAudioMode();
+              await Speech.stop();
+              await new Promise<void>((resolve) => Speech.speak(answer, { rate: 1.0, pitch: 1.0, onDone: () => resolve(), onStopped: () => resolve(), onError: () => resolve() }));
+            };
             try {
               if (responseAudioRef.current.length) await playPcmResponse(responseAudioRef.current, outputSampleRateRef.current, (cancel) => { cancelPlaybackRef.current = cancel; });
-              else if (answer) await new Promise<void>((resolve) => Speech.speak(answer, { rate: 0.8, pitch: 1.0, onDone: () => resolve(), onError: () => resolve() }));
-            } catch {
-              if (answer) await new Promise<void>((resolve) => Speech.speak(answer, { rate: 0.8, pitch: 1.0, onDone: () => resolve(), onError: () => resolve() }));
+              else if (answer) await speakFallback();
+            } catch (playbackError) {
+              if (answer) await speakFallback();
+              else setError(playbackError instanceof Error ? playbackError.message : 'Could not play tutor audio.');
             }
             cancelPlaybackRef.current = null;
             if (socketRef.current !== socket) return;
@@ -336,12 +377,12 @@ export default function LiveTutor() {
     {!!error && status !== 'error' && <Text style={styles.error}>{error}</Text>}
     {status === 'idle' || status === 'error' ? <Pressable accessibilityRole="button" onPress={() => void begin()} style={styles.startButton}><Text style={styles.buttonText}>{status === 'error' ? 'Reconnect tutor' : 'Start voice tutor'}</Text></Pressable> : <View style={styles.activePanel}><View style={styles.statusLine}>{status === 'connecting' && <ActivityIndicator color="#0f766e" />}<Text style={styles.statusText}>{status === 'connecting' ? 'Connecting to tutor…' : status === 'speaking' ? 'Tutor is speaking…' : 'Listening…'}</Text></View><Pressable accessibilityRole="button" onPress={endSession} style={styles.endButton}><Text style={styles.endText}>End session</Text></Pressable></View>}
     {status === 'listening' && <View style={styles.typeRow}><TextInput value={draft} onChangeText={setDraft} placeholder="Or type a question" placeholderTextColor="#94a3b8" style={styles.input} onSubmitEditing={sendText} returnKeyType="send" /><Pressable accessibilityRole="button" onPress={sendText} style={styles.send}><Text style={styles.sendText}>Send</Text></Pressable></View>}
-    {(status === 'connecting' || status === 'listening' || status === 'speaking') && <View pointerEvents="none" accessibilityLiveRegion="polite" style={styles.liveOverlay}><View style={styles.liveCard}>{status === 'connecting' ? <ActivityIndicator size="large" color="#0e9f73" /> : <><Animated.View style={[styles.pulseRing, { transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.3] }) }], opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.65, 0.16] }) }]} /><View style={[styles.liveIcon, status === 'speaking' && styles.liveIconSpeaking]}><Text style={styles.liveIconText}>{status === 'speaking' ? '✦' : '●'}</Text></View></>}<Text style={styles.liveTitle}>{status === 'connecting' ? 'Connecting to your tutor' : status === 'speaking' ? 'Your tutor is speaking' : 'I’m listening'}</Text><Text style={styles.liveHint}>{status === 'connecting' ? connectHint : status === 'speaking' ? 'Explaining the answer from your PDF' : 'Ask a question about this document'}</Text>{status !== 'connecting' && <View style={styles.wave}>{[0, 1, 2, 3, 4, 5, 6].map((bar) => <Animated.View key={bar} style={[styles.waveBar, { height: 8 + ((bar * 7) % 13), opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1] }) }]} />)}</View>}</View></View>}
+    {(status === 'connecting' || status === 'listening' || status === 'speaking') && <View pointerEvents="none" accessibilityLiveRegion="polite" style={styles.liveOverlay}><View style={styles.liveCard}>{status === 'connecting' ? <ActivityIndicator size="large" color="#0e9f73" /> : <View style={styles.liveOrbWrap}><Animated.View style={[styles.pulseRing, { transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.3] }) }], opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.65, 0.16] }) }]} /><View style={[styles.liveIcon, status === 'speaking' && styles.liveIconSpeaking]}><Text style={styles.liveIconText}>{status === 'speaking' ? '✦' : '●'}</Text></View></View>}<Text style={styles.liveTitle}>{status === 'connecting' ? 'Connecting to your tutor' : status === 'speaking' ? (speakHint === 'Preparing spoken answer…' ? 'Preparing answer' : 'Your tutor is speaking') : 'I’m listening'}</Text><Text style={styles.liveHint}>{status === 'connecting' ? connectHint : status === 'speaking' ? speakHint : 'Ask a question about this document'}</Text>{status !== 'connecting' && <View style={styles.wave}>{[0, 1, 2, 3, 4, 5, 6].map((bar) => <Animated.View key={bar} style={[styles.waveBar, { height: 8 + ((bar * 7) % 13), opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1] }) }]} />)}</View>}</View></View>}
     {status === 'error' && <View pointerEvents="none" style={styles.errorOverlay}><View style={styles.errorCard}><Text style={styles.errorTitle}>Tutor isn’t connected</Text><Text style={styles.errorMessage}>{error || 'The voice session ended before listening started. Tap reconnect to try again.'}</Text></View></View>}
   </View>;
 }
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: '#f5f7fb', paddingHorizontal: 18 }, header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, back: { color: '#0f766e', fontSize: 16, fontWeight: '700', width: 48 }, heading: { color: '#10231f', fontWeight: '800', fontSize: 20 }, subtitle: { color: '#64748b', lineHeight: 20, textAlign: 'center', marginTop: 12 }, thread: { flex: 1, marginTop: 16 }, threadContent: { gap: 10, paddingVertical: 8 }, bubble: { maxWidth: '88%', alignSelf: 'flex-start', padding: 13, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: '#e6ecef' }, userBubble: { alignSelf: 'flex-end', backgroundColor: '#0f766e', borderColor: '#0f766e' }, assistantBubble: { alignSelf: 'flex-start' }, message: { color: '#10231f', lineHeight: 21, fontSize: 14 }, userMessage: { color: '#fff' }, empty: { color: '#94a3b8', textAlign: 'center', marginTop: 40 }, error: { color: '#b91c1c', marginVertical: 8, lineHeight: 19 }, startButton: { minHeight: 54, borderRadius: 16, backgroundColor: '#0f766e', justifyContent: 'center', alignItems: 'center', marginTop: 10 }, buttonText: { color: '#fff', fontSize: 16, fontWeight: '800' }, activePanel: { borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: '#d9e9e6', padding: 13, marginTop: 10 }, statusLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }, statusText: { color: '#0f766e', fontWeight: '700' }, endButton: { alignItems: 'center', paddingVertical: 10, marginTop: 5 }, endText: { color: '#b91c1c', fontWeight: '700' }, typeRow: { flexDirection: 'row', gap: 8, marginTop: 9 }, input: { flex: 1, minHeight: 46, paddingHorizontal: 12, borderRadius: 13, backgroundColor: '#fff', borderColor: '#dce4e8', borderWidth: 1, color: '#10231f' }, send: { justifyContent: 'center', paddingHorizontal: 14, borderRadius: 13, backgroundColor: '#d9f1eb' }, sendText: { color: '#0f766e', fontWeight: '700' },
-  liveOverlay: { ...StyleSheet.absoluteFill, justifyContent: 'center', alignItems: 'center' }, liveCard: { alignItems: 'center', width: '82%', maxWidth: 320, minHeight: 205, justifyContent: 'center', padding: 20, borderRadius: 28, backgroundColor: 'rgba(255,255,255,0.98)', borderWidth: 1, borderColor: '#d8e9e2', shadowColor: '#12372b', shadowOpacity: 0.16, shadowRadius: 22, shadowOffset: { width: 0, height: 8 }, elevation: 10 }, errorOverlay: { ...StyleSheet.absoluteFill, justifyContent: 'center', alignItems: 'center' }, errorCard: { width: '86%', maxWidth: 340, padding: 20, borderRadius: 22, backgroundColor: '#fff', borderWidth: 1, borderColor: '#f1d1d1', shadowColor: '#12372b', shadowOpacity: 0.14, shadowRadius: 20, shadowOffset: { width: 0, height: 8 }, elevation: 10 }, errorTitle: { color: '#9f3030', textAlign: 'center', fontSize: 17, fontWeight: '800' }, errorMessage: { color: '#7e4b4b', textAlign: 'center', fontSize: 12, lineHeight: 18, marginTop: 8 }, pulseRing: { position: 'absolute', width: 86, height: 86, borderRadius: 43, backgroundColor: '#27b882' }, liveIcon: { width: 66, height: 66, borderRadius: 33, backgroundColor: '#0e9f73', alignItems: 'center', justifyContent: 'center', shadowColor: '#0b7958', shadowOpacity: 0.24, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 3 }, liveIconSpeaking: { backgroundColor: '#386fb5' }, liveIconText: { color: '#fff', fontSize: 21, fontWeight: '900' }, liveTitle: { color: '#19352a', fontSize: 17, fontWeight: '800', marginTop: 13 }, liveHint: { color: '#7d8b85', fontSize: 10, textAlign: 'center', marginTop: 4 }, wave: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 13, height: 22 }, waveBar: { width: 4, borderRadius: 3, backgroundColor: '#12a779' },
+  liveOverlay: { ...StyleSheet.absoluteFill, justifyContent: 'center', alignItems: 'center' }, liveCard: { alignItems: 'center', width: '82%', maxWidth: 320, minHeight: 205, justifyContent: 'center', padding: 20, borderRadius: 28, backgroundColor: 'rgba(255,255,255,0.98)', borderWidth: 1, borderColor: '#d8e9e2', shadowColor: '#12372b', shadowOpacity: 0.16, shadowRadius: 22, shadowOffset: { width: 0, height: 8 }, elevation: 10 }, errorOverlay: { ...StyleSheet.absoluteFill, justifyContent: 'center', alignItems: 'center' }, errorCard: { width: '86%', maxWidth: 340, padding: 20, borderRadius: 22, backgroundColor: '#fff', borderWidth: 1, borderColor: '#f1d1d1', shadowColor: '#12372b', shadowOpacity: 0.14, shadowRadius: 20, shadowOffset: { width: 0, height: 8 }, elevation: 10 }, errorTitle: { color: '#9f3030', textAlign: 'center', fontSize: 17, fontWeight: '800' }, errorMessage: { color: '#7e4b4b', textAlign: 'center', fontSize: 12, lineHeight: 18, marginTop: 8 }, liveOrbWrap: { width: 86, height: 86, alignItems: 'center', justifyContent: 'center' }, pulseRing: { position: 'absolute', width: 86, height: 86, borderRadius: 43, backgroundColor: '#27b882' }, liveIcon: { width: 66, height: 66, borderRadius: 33, backgroundColor: '#0e9f73', alignItems: 'center', justifyContent: 'center', shadowColor: '#0b7958', shadowOpacity: 0.24, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 3 }, liveIconSpeaking: { backgroundColor: '#386fb5' }, liveIconText: { color: '#fff', fontSize: 21, fontWeight: '900' }, liveTitle: { color: '#19352a', fontSize: 17, fontWeight: '800', marginTop: 13 }, liveHint: { color: '#7d8b85', fontSize: 10, textAlign: 'center', marginTop: 4 }, wave: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 13, height: 22 }, waveBar: { width: 4, borderRadius: 3, backgroundColor: '#12a779' },
 });
