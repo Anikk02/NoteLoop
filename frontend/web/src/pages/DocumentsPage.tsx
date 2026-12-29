@@ -13,6 +13,7 @@ import {
   PanelLeftOpen,
   PanelLeftClose,
   Mic,
+  ArrowLeft,
 } from 'lucide-react';
 import { api, apiFetch } from '@/lib/api';
 import { useApiQuery } from '@/lib/db';
@@ -52,6 +53,11 @@ export default function DocumentsPage() {
   const [deleteTarget, setDeleteTarget] = useState<DocumentRow | null>(null);
   const [voiceTutorOpen, setVoiceTutorOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+
+  // On mobile viewports, automatically switch to the chat pane when a document is active
+  useEffect(() => {
+    if (activeId && window.innerWidth < 768) setShowList(false);
+  }, [activeId]);
 
   // Load the active document + its chat history
   useEffect(() => {
@@ -175,10 +181,10 @@ export default function DocumentsPage() {
   ];
 
   return (
-    <div className="flex h-[calc(100vh-4rem)]">
+    <div className="relative flex h-[calc(100dvh-6rem)] overflow-hidden rounded-2xl border border-ink-100 bg-ink-50/40 md:h-[calc(100dvh-8rem)]">
       {/* Document list panel */}
       <div
-        className={`${showList ? 'flex' : 'hidden'} w-full flex-col border-r border-ink-100 bg-white md:flex md:w-80 md:shrink-0`}
+        className={`${!activeId || showList ? 'flex' : 'hidden'} w-full flex-col border-r border-ink-100 bg-white md:flex md:w-80 md:shrink-0`}
       >
         <div className="border-b border-ink-100 p-4">
           <label
@@ -219,7 +225,10 @@ export default function DocumentsPage() {
               className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 transition cursor-pointer ${
                 activeId === doc.id ? 'bg-brand-50 ring-1 ring-brand-200' : 'hover:bg-ink-50'
               }`}
-              onClick={() => setSearchParams({ doc: doc.id })}
+              onClick={() => {
+                setSearchParams({ doc: doc.id });
+                if (window.innerWidth < 768) setShowList(false);
+              }}
             >
               <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${activeId === doc.id ? 'bg-brand-100 text-brand-700' : 'bg-ink-100 text-ink-500'}`}>
                 <FileText className="h-5 w-5" />
@@ -233,7 +242,7 @@ export default function DocumentsPage() {
                   e.stopPropagation();
                   setDeleteTarget(doc);
                 }}
-                className="rounded-lg p-1.5 text-ink-300 opacity-0 transition hover:bg-red-50 hover:text-red-500 group-hover:opacity-100"
+                className="rounded-lg p-1.5 text-ink-400 opacity-80 transition hover:bg-red-50 hover:text-red-500 md:opacity-0 md:group-hover:opacity-100"
                 aria-label={`Delete ${doc.title}`}
               >
                 <Trash2 className="h-4 w-4" />
@@ -244,11 +253,11 @@ export default function DocumentsPage() {
       </div>
 
       {/* Chat area */}
-      <div className={`flex min-w-0 flex-1 flex-col ${activeId || showList ? '' : ''}`}>
+      <div className={`${activeId && !showList ? 'flex' : 'hidden md:flex'} min-w-0 flex-1 flex-col`}>
         {activeId && (documents?.length ?? 0) > 0 && (
           <button
             onClick={() => setShowList((s) => !s)}
-            className="absolute left-2 top-20 z-10 hidden rounded-lg p-1.5 text-ink-400 hover:bg-ink-100 md:block"
+            className="hidden rounded-lg p-1.5 text-ink-400 hover:bg-ink-100 md:absolute md:left-2 md:top-3 md:z-10 md:block"
             aria-label={showList ? 'Hide document list' : 'Show document list'}
           >
             {showList ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}
@@ -270,8 +279,16 @@ export default function DocumentsPage() {
         ) : (
           <>
             {/* Header */}
-            <div className="flex items-center gap-3 border-b border-ink-100 bg-white/80 px-4 py-3 backdrop-blur md:px-6">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
+            <div className="flex items-center gap-2.5 border-b border-ink-100 bg-white/80 px-3 py-3 backdrop-blur sm:gap-3 md:px-6">
+              <button
+                type="button"
+                onClick={() => setShowList(true)}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-ink-200 text-ink-600 hover:bg-ink-50 md:hidden"
+                aria-label="Back to documents"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+              <div className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600 sm:flex">
                 <FileText className="h-4 w-4" />
               </div>
               <div className="min-w-0">

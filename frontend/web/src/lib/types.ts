@@ -38,6 +38,7 @@ export interface CriterionScore {
 export interface EssayEvaluationRow {
   id: string;
   rubric_id: string | null;
+  kind?: 'essay' | 'email';
   rubric_name: string;
   essay_title: string;
   essay_text: string;

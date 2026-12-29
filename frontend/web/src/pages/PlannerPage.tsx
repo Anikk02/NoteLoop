@@ -76,26 +76,26 @@ export default function PlannerPage() {
   return (
     <div className="mx-auto max-w-4xl space-y-5 animate-fade-up">
       {/* Summary strip */}
-      <div className="grid grid-cols-3 gap-3">
-        <div className="rounded-2xl border border-ink-100 bg-white p-4 shadow-card">
-          <p className="font-display text-2xl font-bold text-ink-900">{openCount}</p>
-          <p className="text-xs font-medium text-ink-500">Open tasks</p>
+      <div className="grid grid-cols-3 gap-2 sm:gap-3">
+        <div className="rounded-2xl border border-ink-100 bg-white p-3 shadow-card sm:p-4">
+          <p className="font-display text-xl font-bold text-ink-900 sm:text-2xl">{openCount}</p>
+          <p className="text-[11px] font-medium text-ink-500 sm:text-xs">Open tasks</p>
         </div>
-        <div className="rounded-2xl border border-ink-100 bg-white p-4 shadow-card">
-          <p className="font-display text-2xl font-bold text-emerald-600">{doneCount}</p>
-          <p className="text-xs font-medium text-ink-500">Completed</p>
+        <div className="rounded-2xl border border-ink-100 bg-white p-3 shadow-card sm:p-4">
+          <p className="font-display text-xl font-bold text-emerald-600 sm:text-2xl">{doneCount}</p>
+          <p className="text-[11px] font-medium text-ink-500 sm:text-xs">Completed</p>
         </div>
-        <div className="rounded-2xl border border-ink-100 bg-white p-4 shadow-card">
-          <p className="font-display text-2xl font-bold text-red-500">
+        <div className="rounded-2xl border border-ink-100 bg-white p-3 shadow-card sm:p-4">
+          <p className="font-display text-xl font-bold text-red-500 sm:text-2xl">
             {tasks?.filter((t) => !t.done && isOverdue(t.due_date)).length ?? 0}
           </p>
-          <p className="text-xs font-medium text-ink-500">Overdue</p>
+          <p className="text-[11px] font-medium text-ink-500 sm:text-xs">Overdue</p>
         </div>
       </div>
 
       {/* Controls */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex rounded-xl border border-ink-200 bg-white p-1 shadow-sm">
+      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+        <div className="flex overflow-x-auto rounded-xl border border-ink-200 bg-white p-1 shadow-sm">
           {(['open', 'overdue-view', 'all', 'done'] as const).map((f) => (
             <button
               key={f}
@@ -112,7 +112,7 @@ export default function PlannerPage() {
         </div>
         <button
           onClick={() => setModalOpen(true)}
-          className="ml-auto flex items-center gap-2 rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700 active:scale-[0.98]"
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700 active:scale-[0.98] sm:ml-auto sm:w-auto"
         >
           <Plus className="h-4 w-4" /> Add task
         </button>
@@ -175,7 +175,7 @@ export default function PlannerPage() {
                 </span>
                 <button
                   onClick={() => setDeleteTarget(task)}
-                  className="rounded-lg p-1.5 text-ink-300 opacity-0 transition hover:bg-red-50 hover:text-red-500 group-hover:opacity-100"
+                  className="rounded-lg p-1.5 text-ink-400 opacity-80 transition hover:bg-red-50 hover:text-red-500 md:opacity-0 md:group-hover:opacity-100"
                   aria-label={`Delete ${task.title}`}
                 >
                   <Trash2 className="h-4 w-4" />
@@ -200,7 +200,7 @@ export default function PlannerPage() {
               autoFocus
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="label-base" htmlFor="task-course">Course</label>
               <input

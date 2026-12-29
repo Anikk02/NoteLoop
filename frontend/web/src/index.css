@@ -8,9 +8,10 @@
   html {
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+    overflow-x: hidden;
   }
   body {
-    @apply bg-ink-50 text-ink-800 font-sans antialiased;
+    @apply bg-ink-50 text-ink-800 font-sans antialiased overflow-x-hidden;
   }
   h1, h2, h3, h4 {
     @apply font-display tracking-tight;

@@ -66,7 +66,7 @@ export default function TimetablePage() {
 
   return (
     <div className="animate-fade-up">
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-ink-500">
           {events?.length ?? 0} classes this week · today is <span className="font-semibold text-ink-800">{todayName}</span>
         </p>
@@ -121,7 +121,7 @@ export default function TimetablePage() {
                         <p className="text-xs font-semibold leading-snug text-ink-900">{ev.title}</p>
                         <button
                           onClick={() => setDeleteTarget(ev)}
-                          className="rounded p-0.5 text-ink-400 opacity-0 transition hover:text-red-500 group-hover:opacity-100"
+                          className="rounded p-0.5 text-ink-400 opacity-80 transition hover:text-red-500 md:opacity-0 md:group-hover:opacity-100"
                           aria-label={`Delete ${ev.title}`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -150,7 +150,7 @@ export default function TimetablePage() {
             <label className="label-base" htmlFor="event-title">Class name</label>
             <input id="event-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Organic Chemistry Lecture" className="input-base" autoFocus />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="label-base" htmlFor="event-day">Day</label>
               <select id="event-day" value={day} onChange={(e) => setDay(e.target.value as WeekDay)} className="input-base">
@@ -161,7 +161,7 @@ export default function TimetablePage() {
             </div>
             <div>
               <label className="label-base" htmlFor="event-color">Color</label>
-              <div className="flex gap-2 pt-1.5">
+              <div className="flex flex-wrap gap-2 pt-1.5">
                 {COLORS.map((c) => (
                   <button
                     key={c}
@@ -174,7 +174,7 @@ export default function TimetablePage() {
               </div>
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="label-base" htmlFor="event-start">Starts</label>
               <input id="event-start" type="time" value={start} onChange={(e) => setStart(e.target.value)} className="input-base" />

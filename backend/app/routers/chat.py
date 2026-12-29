@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from ..config import settings
 from ..dependencies import get_db
+from ..language import language_instruction
 from ..models import ChatMessage, Document, User
 from ..schemas import ChatRequest
 from ..security import get_current_user
@@ -18,7 +19,7 @@ async def chat(body: ChatRequest, db: Session = Depends(get_db), user: User = De
     document = db.scalar(select(Document).where(Document.id == body.document_id, Document.owner_id == user.id))
     if not document: raise HTTPException(404, "Document not found")
     if not settings.gemini_api_key: raise HTTPException(503, "AI chat is not configured. Set GEMINI_API_KEY in .env.")
-    prompt = f"Answer the user's question using only the supplied study document. If it doesn't contain the answer, say so. Reply in plain text only: no JSON, metadata, source excerpts, or labels. Keep explanations concise and use organized bullets or numbered steps only when helpful.\n\nDOCUMENT:\n{document.content[:90000]}\n\nQUESTION:\n{body.question}"
+    prompt = f"Answer the user's question using only the supplied study document. If it doesn't contain the answer, say so. Reply in plain text only: no JSON, metadata, source excerpts, or labels. Keep explanations concise and use organized bullets or numbered steps only when helpful. {language_instruction(user.preferred_language)}\n\nDOCUMENT:\n{document.content[:90000]}\n\nQUESTION:\n{body.question}"
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{settings.gemini_model}:generateContent"
     try:
         async with httpx.AsyncClient(timeout=60) as client:

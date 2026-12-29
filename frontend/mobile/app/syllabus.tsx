@@ -3,6 +3,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { apiFetch } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 
 type DocumentItem = { id: string; title: string };
 type Extracted = {
@@ -37,6 +38,7 @@ function formatExtractedNotes(syllabus: Extracted): string {
 
 export default function Syllabus() {
   const router = useRouter();
+  const { t } = useI18n();
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [selectedDoc, setSelectedDoc] = useState<DocumentItem | null>(null);
   const [syllabus, setSyllabus] = useState<Extracted | null>(null);
@@ -168,26 +170,26 @@ export default function Syllabus() {
   return (
     <ScrollView style={styles.page} contentContainerStyle={styles.content}>
       <Pressable onPress={() => router.canGoBack() ? router.back() : router.replace('/home')} accessibilityRole="button" style={styles.back}>
-        <Text style={styles.backText}>‹  YOUR STUDY SPACE</Text>
+        <Text style={styles.backText}>{t('common.backSpace')}</Text>
       </Pressable>
-      <Text style={styles.eyebrow}>AUTO-ORGANIZE</Text>
-      <Text style={styles.title}>Syllabus to Plan</Text>
-      <Text style={styles.subtitle}>Scan a whiteboard, notice, or handout photo — or choose an uploaded syllabus — to import deadlines & classes.</Text>
+      <Text style={styles.eyebrow}>{t('syllabus.eyebrow')}</Text>
+      <Text style={styles.title}>{t('syllabus.title')}</Text>
+      <Text style={styles.subtitle}>{t('syllabus.subtitle')}</Text>
 
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>Scan a photo</Text>
-        <Text style={styles.helper}>Capture a classroom whiteboard, timetable, or syllabus sheet to extract deadlines and classes.</Text>
+        <Text style={styles.cardTitle}>{t('recap.scanTitle')}</Text>
+        <Text style={styles.helper}>{t('syllabus.scanBody')}</Text>
         <View style={styles.actions}>
           <Pressable accessibilityRole="button" disabled={busy} onPress={() => void takePhoto()} style={[styles.primaryButton, busy && styles.disabled]}>
-            <Text style={styles.primaryText}>{busy ? 'Reading photo…' : '▧  Take a photo'}</Text>
+            <Text style={styles.primaryText}>{busy ? t('common.readingPhoto') : t('common.takePhoto')}</Text>
           </Pressable>
           <Pressable accessibilityRole="button" disabled={busy} onPress={() => void pickPhoto()} style={[styles.secondaryButton, busy && styles.disabled]}>
-            <Text style={styles.secondaryText}>Choose from gallery</Text>
+            <Text style={styles.secondaryText}>{t('common.chooseGallery')}</Text>
           </Pressable>
         </View>
       </View>
 
-      <Text style={styles.label}>OR PICK A SYLLABUS DOCUMENT</Text>
+      <Text style={styles.label}>{t('syllabus.orDoc')}</Text>
       {loading && <ActivityIndicator color="#0f766e" style={styles.loader} />}
       {!loading && !documents.length && (
         <View style={styles.card}>
@@ -214,7 +216,7 @@ export default function Syllabus() {
             <Text style={styles.cardTitle}>From selected document</Text>
             <Text style={styles.helper}>Only explicitly stated assignments, exams, and recurring classes will be extracted.</Text>
             <Pressable accessibilityRole="button" disabled={busy || !selectedDoc} onPress={() => void parseSyllabus()} style={[styles.primaryButton, (busy || !selectedDoc) && styles.disabled]}>
-              <Text style={styles.primaryText}>{busy ? 'Reading syllabus…' : '☍  Extract syllabus dates'}</Text>
+              <Text style={styles.primaryText}>{busy ? t('syllabus.readingBtn') : t('syllabus.extractBtn')}</Text>
             </Pressable>
           </View>
         </>
@@ -250,10 +252,10 @@ export default function Syllabus() {
           )}
           <View style={styles.actions}>
             <Pressable accessibilityRole="button" disabled={busy || (!(syllabus.tasks?.length) && !(syllabus.classes?.length))} onPress={() => void importSyllabus()} style={[styles.primaryButton, busy && styles.disabled]}>
-              <Text style={styles.primaryText}>{busy ? 'Adding…' : 'Add to Planner & Timetable'}</Text>
+              <Text style={styles.primaryText}>{busy ? t('common.saving') : t('syllabus.addBtn')}</Text>
             </Pressable>
             <Pressable accessibilityRole="button" disabled={noteSaved || (!(syllabus.tasks?.length) && !(syllabus.classes?.length))} onPress={() => void saveToNotes()} style={[styles.secondaryButton, noteSaved && styles.savedButton]}>
-              <Text style={[styles.secondaryText, noteSaved && styles.savedText]}>{noteSaved ? '✓  Saved to Notes' : 'Save details to Notes'}</Text>
+              <Text style={[styles.secondaryText, noteSaved && styles.savedText]}>{noteSaved ? t('common.savedToNotes') : t('syllabus.saveNotesBtn')}</Text>
             </Pressable>
           </View>
         </View>

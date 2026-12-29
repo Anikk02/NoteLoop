@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..dependencies import get_db
+from ..language import language_instruction
 from ..models import Document, Flashcard, FocusSession, Note, Task, User
 from ..security import get_current_user
 from .data import row_values
@@ -100,7 +101,7 @@ def parse_json(text: str) -> Any:
 @router.post("/flashcards")
 async def generate_flashcards(body: SourceRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     title, content = source_text(body.source_type, body.source_id, db, user)
-    generated = await generate(f"Create {body.count} high-quality active-recall flashcards from this study source. Keep each front concise and each back accurate and explanatory. Return JSON only as {{\"cards\":[{{\"front\":\"...\",\"back\":\"...\"}}]}}. Source title: {title}\nSOURCE:\n{content[:70000]}")
+    generated = await generate(f"Create {body.count} high-quality active-recall flashcards from this study source. Keep each front concise and each back accurate and explanatory. {language_instruction(user.preferred_language)} Return JSON only as {{\"cards\":[{{\"front\":\"...\",\"back\":\"...\"}}]}}. Source title: {title}\nSOURCE:\n{content[:70000]}")
     payload = parse_json(generated)
     cards = payload.get("cards", []) if isinstance(payload, dict) else payload
     if not isinstance(cards, list) or not cards:
@@ -118,7 +119,7 @@ async def generate_flashcards(body: SourceRequest, db: Session = Depends(get_db)
 @router.post("/quiz")
 async def generate_quiz(body: SourceRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     title, content = source_text(body.source_type, body.source_id, db, user)
-    prompt = f"Create {body.count} varied study questions from the source. Mix multiple-choice (4 options), short-answer, and true/false. Include correct answer and a concise explanation. Return JSON only as {{\"title\":\"...\",\"questions\":[{{\"type\":\"multiple_choice|short_answer|true_false\",\"question\":\"...\",\"options\":[\"...\"],\"answer\":\"...\",\"explanation\":\"...\"}}]}}. Source title: {title}\nSOURCE:\n{content[:70000]}"
+    prompt = f"Create {body.count} varied study questions from the source. Mix multiple-choice (4 options), short-answer, and true/false. Include correct answer and a concise explanation. {language_instruction(user.preferred_language)} Keep \"type\" values as multiple_choice|short_answer|true_false. Return JSON only as {{\"title\":\"...\",\"questions\":[{{\"type\":\"multiple_choice|short_answer|true_false\",\"question\":\"...\",\"options\":[\"...\"],\"answer\":\"...\",\"explanation\":\"...\"}}]}}. Source title: {title}\nSOURCE:\n{content[:70000]}"
     payload = parse_json(await generate(prompt))
     questions = payload.get("questions", []) if isinstance(payload, dict) else []
     if not isinstance(questions, list) or not questions:
@@ -129,7 +130,7 @@ async def generate_quiz(body: SourceRequest, db: Session = Depends(get_db), user
 @router.post("/summary")
 async def audio_summary(body: SourceRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     title, content = source_text(body.source_type, body.source_id, db, user)
-    text = await generate(f"Write a short spoken audio recap (about 1 to 2 minutes) of the study source. Use natural, clear sentences without headings or markdown. Include only the most important ideas. Return JSON {{\"summary\":\"...\"}}. Title: {title}\nSOURCE:\n{content[:70000]}")
+    text = await generate(f"Write a short spoken audio recap (about 1 to 2 minutes) of the study source. Use natural, clear sentences without headings or markdown. Include only the most important ideas. {language_instruction(user.preferred_language)} Return JSON {{\"summary\":\"...\"}}. Title: {title}\nSOURCE:\n{content[:70000]}")
     parsed = parse_json(text)
     if not isinstance(parsed, dict) or not isinstance(parsed.get("summary"), str):
         raise HTTPException(502, "Gemini did not return a summary.")
@@ -139,7 +140,7 @@ async def audio_summary(body: SourceRequest, db: Session = Depends(get_db), user
 @router.post("/syllabus")
 async def parse_syllabus(body: SourceRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     title, content = source_text("document", body.source_id, db, user)
-    parsed = parse_json(await generate(f"Extract only explicitly stated upcoming assignments, exams, and recurring class schedule items from this syllabus. Never invent dates or times. Use ISO dates YYYY-MM-DD and 24-hour times HH:MM. Return JSON {{\"tasks\":[{{\"title\":\"...\",\"course\":\"...\",\"due_date\":\"YYYY-MM-DD or null\",\"priority\":\"low|medium|high\"}}],\"classes\":[{{\"title\":\"...\",\"day\":\"Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday\",\"start_time\":\"HH:MM\",\"end_time\":\"HH:MM\",\"location\":\"...\"}}]}}. If a year is absent, use the next future occurrence of the stated month/day. Source: {title}\n{content[:70000]}"))
+    parsed = parse_json(await generate(f"Extract only explicitly stated upcoming assignments, exams, and recurring class schedule items from this syllabus. Never invent dates or times. Use ISO dates YYYY-MM-DD and 24-hour times HH:MM. {language_instruction(user.preferred_language)} Keep day names in English (Monday..Sunday) and priority in English (low|medium|high). Return JSON {{\"tasks\":[{{\"title\":\"...\",\"course\":\"...\",\"due_date\":\"YYYY-MM-DD or null\",\"priority\":\"low|medium|high\"}}],\"classes\":[{{\"title\":\"...\",\"day\":\"Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday\",\"start_time\":\"HH:MM\",\"end_time\":\"HH:MM\",\"location\":\"...\"}}]}}. If a year is absent, use the next future occurrence of the stated month/day. Source: {title}\n{content[:70000]}"))
     return parsed
 
 
@@ -161,7 +162,7 @@ async def audio_summary_image(body: ImageSolveRequest, user: User = Depends(get_
     text = await generate(
         "Read the provided photo (whiteboard notes, slides, textbook page, or handout) carefully. "
         "Write a short spoken audio recap (about 1 to 2 minutes) explaining the key ideas shown in natural, "
-        "clear sentences without headings, markdown, or LaTeX. If anything is unreadable, mention it briefly. "
+        f"clear sentences without headings, markdown, or LaTeX. If anything is unreadable, mention it briefly. {language_instruction(user.preferred_language)} "
         "Return JSON {\"title\":\"short descriptive title\",\"summary\":\"...\"}.",
         image=image,
     )
@@ -177,7 +178,8 @@ async def parse_syllabus_image(body: ImageSolveRequest, user: User = Depends(get
     parsed = parse_json(await generate(
         "Read the provided photo (whiteboard schedule, syllabus handout, notice board, or class timetable). "
         "Extract only explicitly stated upcoming assignments, exams, deadlines, and recurring class schedule items. "
-        "Never invent dates or times. Use ISO dates YYYY-MM-DD and 24-hour times HH:MM. "
+        f"Never invent dates or times. Use ISO dates YYYY-MM-DD and 24-hour times HH:MM. {language_instruction(user.preferred_language)} "
+        "Keep day names in English (Monday..Sunday) and priority in English (low|medium|high). "
         "Return JSON {\"tasks\":[{\"title\":\"...\",\"course\":\"...\",\"due_date\":\"YYYY-MM-DD or null\",\"priority\":\"low|medium|high\"}],"
         "\"classes\":[{\"title\":\"...\",\"day\":\"Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday\",\"start_time\":\"HH:MM\",\"end_time\":\"HH:MM\",\"location\":\"...\"}]}. "
         "If a year is absent, use the next future occurrence of the stated month/day.",
@@ -191,7 +193,7 @@ async def parse_syllabus_image(body: ImageSolveRequest, user: User = Depends(get
 @router.post("/solve-image")
 async def solve_image(body: ImageSolveRequest, user: User = Depends(get_current_user)):
     image = validate_image_payload(body)
-    text = await generate(f"You are a careful study tutor. Read the provided image, transcribe relevant text or equations, then answer this request clearly and step by step. Use simple readable headings, bullet points, and bold key terms. Do not use LaTeX $...$ delimiters; write math with plain readable Unicode symbols (for example ×, ·, ², ³, ₁, ₂, →, ≤, ≥, √, Σ). If anything is unclear, say what cannot be read. User request: {body.question}. Return JSON {{\"answer\":\"...\"}}.", image=image)
+    text = await generate(f"You are a careful study tutor. Read the provided image, transcribe relevant text or equations, then answer this request clearly and step by step. Use simple readable headings, bullet points, and bold key terms. Do not use LaTeX $...$ delimiters; write math with plain readable Unicode symbols (for example ×, ·, ², ³, ₁, ₂, →, ≤, ≥, √, Σ). If anything is unclear, say what cannot be read. {language_instruction(user.preferred_language)} User request: {body.question}. Return JSON {{\"answer\":\"...\"}}.", image=image)
     parsed = parse_json(text)
     if not isinstance(parsed, dict) or not isinstance(parsed.get("answer"), str):
         raise HTTPException(502, "Gemini could not read this image.")

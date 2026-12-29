@@ -16,6 +16,7 @@ class User(Base):
     course_of_study: Mapped[str] = mapped_column(String(160), default="", server_default="")
     country: Mapped[str] = mapped_column(String(2), default="US", server_default="US")
     occupation: Mapped[str] = mapped_column(String(80), default="Student", server_default="Student")
+    preferred_language: Mapped[str] = mapped_column(String(5), default="en", server_default="en")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 class Document(Base):
@@ -35,7 +36,7 @@ class Rubric(Base):
 class EssayEvaluation(Base):
     __tablename__ = "essay_evaluations"
     id: Mapped[str] = uuid_pk(); owner_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
-    rubric_id: Mapped[str | None] = mapped_column(ForeignKey("rubrics.id", ondelete="SET NULL"), nullable=True); rubric_name: Mapped[str] = mapped_column(Text); essay_title: Mapped[str] = mapped_column(Text); essay_text: Mapped[str] = mapped_column(Text); word_count: Mapped[int] = mapped_column(Integer, default=0); overall_score: Mapped[float] = mapped_column(Numeric, default=0); scores: Mapped[list] = mapped_column(JSON, default=list); strengths: Mapped[list] = mapped_column(JSON, default=list); improvements: Mapped[list] = mapped_column(JSON, default=list); feedback: Mapped[str] = mapped_column(Text, default=""); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    rubric_id: Mapped[str | None] = mapped_column(ForeignKey("rubrics.id", ondelete="SET NULL"), nullable=True); kind: Mapped[str] = mapped_column(String(16), default="essay", server_default="essay"); rubric_name: Mapped[str] = mapped_column(Text); essay_title: Mapped[str] = mapped_column(Text); essay_text: Mapped[str] = mapped_column(Text); word_count: Mapped[int] = mapped_column(Integer, default=0); overall_score: Mapped[float] = mapped_column(Numeric, default=0); scores: Mapped[list] = mapped_column(JSON, default=list); strengths: Mapped[list] = mapped_column(JSON, default=list); improvements: Mapped[list] = mapped_column(JSON, default=list); feedback: Mapped[str] = mapped_column(Text, default=""); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 class Task(Base):
     __tablename__ = "tasks"

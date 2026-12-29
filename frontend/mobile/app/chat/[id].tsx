@@ -2,10 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
 import { apiFetch } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 import FormattedAnswer from '@/components/FormattedAnswer';
 
 type ChatLine = { id: string; role: 'user' | 'assistant'; content: string };
-const SUGGESTIONS = ['Summarise the key ideas', 'Explain one concept simply', 'What should I remember?'];
 
 function presentMessage(message: ChatLine): ChatLine {
   if (message.role !== 'assistant') return message;
@@ -34,6 +34,8 @@ function presentMessage(message: ChatLine): ChatLine {
 export default function TextChat() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const { t } = useI18n();
+  const suggestions = [t('chat.s1'), t('chat.s2'), t('chat.s3')];
   const scrollRef = useRef<ScrollViewInstance | null>(null);
   const [title, setTitle] = useState('Your document');
   const [messages, setMessages] = useState<ChatLine[]>([]);
@@ -77,22 +79,22 @@ export default function TextChat() {
   return <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={10}>
     <View style={styles.header}>
       <Pressable onPress={() => router.canGoBack() ? router.back() : router.replace('/study-chat')} accessibilityRole="button" style={styles.backButton}><Text style={styles.back}>‹</Text></Pressable>
-      <View style={styles.headerInfo}><Text style={styles.eyebrow}>TEXT TUTOR</Text><Text numberOfLines={1} style={styles.headerTitle}>{title}</Text></View>
+      <View style={styles.headerInfo}><Text style={styles.eyebrow}>{t('chat.eyebrow')}</Text><Text numberOfLines={1} style={styles.headerTitle}>{title}</Text></View>
       <View style={styles.headerBadge}><Text style={styles.headerBadgeText}>✦</Text></View>
     </View>
     <ScrollView ref={scrollRef} style={styles.thread} contentContainerStyle={styles.threadContent} keyboardShouldPersistTaps="handled">
       {loading && <ActivityIndicator color="#0f766e" style={{ marginTop: 32 }} />}
-      {!loading && messages.length === 0 && <View style={styles.welcome}><View style={styles.welcomeMark}><Text style={styles.welcomeMarkText}>✦</Text></View><Text style={styles.welcomeTitle}>Let’s study this together</Text><Text style={styles.welcomeBody}>Ask a question about the document, or pick a prompt below to get started.</Text><View style={styles.suggestions}>{SUGGESTIONS.map((suggestion) => <Pressable key={suggestion} onPress={() => void ask(suggestion)} style={({ pressed }) => [styles.suggestion, pressed && styles.pressed]}><Text style={styles.suggestionText}>{suggestion}</Text><Text style={styles.suggestionArrow}>›</Text></Pressable>)}</View></View>}
+      {!loading && messages.length === 0 && <View style={styles.welcome}><View style={styles.welcomeMark}><Text style={styles.welcomeMarkText}>✦</Text></View><Text style={styles.welcomeTitle}>{t('chat.welcomeTitle')}</Text><Text style={styles.welcomeBody}>{t('chat.welcomeBody')}</Text><View style={styles.suggestions}>{suggestions.map((suggestion) => <Pressable key={suggestion} onPress={() => void ask(suggestion)} style={({ pressed }) => [styles.suggestion, pressed && styles.pressed]}><Text style={styles.suggestionText}>{suggestion}</Text><Text style={styles.suggestionArrow}>›</Text></Pressable>)}</View></View>}
       {messages.map((message) => <View key={message.id} style={[styles.messageRow, message.role === 'user' && styles.userRow]}>
         {message.role === 'assistant' && <View style={styles.assistantMark}><Text style={styles.assistantMarkText}>✦</Text></View>}
         <View style={{ maxWidth: '84%' }}>
           <View style={[styles.bubble, message.role === 'user' ? styles.userBubble : styles.assistantBubble]}>{message.role === 'assistant' ? <FormattedAnswer text={message.content} style={styles.messageText} /> : <Text style={[styles.messageText, styles.userText]}>{message.content}</Text>}</View>
         </View>
       </View>)}
-      {sending && <View style={styles.messageRow}><View style={styles.assistantMark}><Text style={styles.assistantMarkText}>✦</Text></View><View style={[styles.bubble, styles.assistantBubble]}><View style={styles.loadingRow}><ActivityIndicator size="small" color="#0f766e" /><Text style={styles.loadingText}>Thinking through your PDF…</Text></View></View></View>}
+      {sending && <View style={styles.messageRow}><View style={styles.assistantMark}><Text style={styles.assistantMarkText}>✦</Text></View><View style={[styles.bubble, styles.assistantBubble]}><View style={styles.loadingRow}><ActivityIndicator size="small" color="#0f766e" /><Text style={styles.loadingText}>{t('chat.thinking')}</Text></View></View></View>}
       {!!error && <Text style={styles.error}>{error}</Text>}
     </ScrollView>
-    <View style={styles.composerWrap}><View style={styles.composer}><TextInput value={input} onChangeText={setInput} editable={!sending} multiline placeholder="Ask about this document…" placeholderTextColor="#94a3b8" style={styles.input} onSubmitEditing={() => void ask()} returnKeyType="send" /><Pressable accessibilityRole="button" accessibilityLabel="Send message" disabled={!input.trim() || sending} onPress={() => void ask()} style={[styles.sendButton, (!input.trim() || sending) && styles.sendDisabled]}><Text style={styles.sendIcon}>↑</Text></Pressable></View><Text style={styles.disclaimer}>Answers are grounded in the selected document.</Text></View>
+    <View style={styles.composerWrap}><View style={styles.composer}><TextInput value={input} onChangeText={setInput} editable={!sending} multiline placeholder={t('chat.placeholder')} placeholderTextColor="#94a3b8" style={styles.input} onSubmitEditing={() => void ask()} returnKeyType="send" /><Pressable accessibilityRole="button" accessibilityLabel={t('common.send')} disabled={!input.trim() || sending} onPress={() => void ask()} style={[styles.sendButton, (!input.trim() || sending) && styles.sendDisabled]}><Text style={styles.sendIcon}>↑</Text></Pressable></View><Text style={styles.disclaimer}>{t('chat.disclaimer')}</Text></View>
   </KeyboardAvoidingView>;
 }
 

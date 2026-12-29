@@ -7,22 +7,24 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '@/lib/auth';
 import { apiFetch } from '@/lib/api';
+import { type TranslationKey, useI18n } from '@/lib/i18n';
 
-const TOOLS = [
-  { name: 'Study Chat', detail: 'Ask your PDFs anything', icon: '✦', route: '/study-chat', tone: '#dff2ec' },
-  { name: 'Planner', detail: 'Stay ahead of deadlines', icon: '✓', route: '/planner', tone: '#e7edff' },
-  { name: 'Notes', detail: 'Keep your ideas together', icon: '▤', route: '/notes', tone: '#fff1dd' },
-  { name: 'Timetable', detail: 'See your week at a glance', icon: '◷', route: '/timetable', tone: '#eee8ff' },
-  { name: 'Essay Grader', detail: 'Get feedback out of 100', icon: '✎', route: '/essays', tone: '#fff0d8' },
-  { name: 'GPA Calculator', detail: 'Track your course average', icon: '∑', route: '/gpa', tone: '#e2efff' },
-  { name: 'Practice & Focus', detail: 'Revise and protect study time', icon: '◉', route: '/practice', tone: '#e7f5ed' },
-  { name: 'Audio Recap', detail: 'Listen to a spoken summary', icon: '♪', route: '/audio-recap', tone: '#e0f2fe' },
-  { name: 'Syllabus to Plan', detail: 'Import dates & classes', icon: '☍', route: '/syllabus', tone: '#f3e8ff' },
-  { name: 'Snap to Solve', detail: 'Photo help & step solutions', icon: '▧', route: '/snap-solve', tone: '#dcfce7' },
-] as const;
+const TOOLS: { nameKey: TranslationKey; detailKey: TranslationKey; icon: string; route: '/study-chat' | '/planner' | '/notes' | '/timetable' | '/essays' | '/gpa' | '/practice' | '/audio-recap' | '/syllabus' | '/snap-solve'; tone: string }[] = [
+  { nameKey: 'tool.studyChat', detailKey: 'tool.studyChatDesc', icon: '✦', route: '/study-chat', tone: '#dff2ec' },
+  { nameKey: 'tool.planner', detailKey: 'tool.plannerDesc', icon: '✓', route: '/planner', tone: '#e7edff' },
+  { nameKey: 'tool.notes', detailKey: 'tool.notesDesc', icon: '▤', route: '/notes', tone: '#fff1dd' },
+  { nameKey: 'tool.timetable', detailKey: 'tool.timetableDesc', icon: '◷', route: '/timetable', tone: '#eee8ff' },
+  { nameKey: 'tool.essays', detailKey: 'tool.essaysDesc', icon: '✎', route: '/essays', tone: '#fff0d8' },
+  { nameKey: 'tool.gpa', detailKey: 'tool.gpaDesc', icon: '∑', route: '/gpa', tone: '#e2efff' },
+  { nameKey: 'tool.practice', detailKey: 'tool.practiceDesc', icon: '◉', route: '/practice', tone: '#e7f5ed' },
+  { nameKey: 'tool.audioRecap', detailKey: 'tool.audioRecapDesc', icon: '♪', route: '/audio-recap', tone: '#e0f2fe' },
+  { nameKey: 'tool.syllabus', detailKey: 'tool.syllabusDesc', icon: '☍', route: '/syllabus', tone: '#f3e8ff' },
+  { nameKey: 'tool.snapSolve', detailKey: 'tool.snapSolveDesc', icon: '▧', route: '/snap-solve', tone: '#dcfce7' },
+];
 
 export default function Home() {
   const { user, loading, signOut } = useAuth();
+  const { t } = useI18n();
   const router = useRouter();
   const [documentCount, setDocumentCount] = useState<number | null>(null);
   const [openTasks, setOpenTasks] = useState<number | null>(null);
@@ -63,37 +65,37 @@ export default function Home() {
   return <SafeAreaView edges={['top']} style={styles.safe}>
     <ScrollView style={styles.page} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
       <View style={styles.header}>
-        <View style={styles.brandRow}><View style={styles.brandMark}><Text style={styles.brandMarkText}>✦</Text></View><View><Text style={styles.brand}>NoteLoop</Text><Text style={styles.eyebrow}>YOUR STUDY SPACE</Text></View></View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Open profile" onPress={() => router.push('/profile')} style={({ pressed }) => [styles.profile, pressed && styles.pressed]}><Text style={styles.profileText}>{user.email.charAt(0).toUpperCase()}</Text></Pressable>
+        <View style={styles.brandRow}><View style={styles.brandMark}><Text style={styles.brandMarkText}>✦</Text></View><View><Text style={styles.brand}>{t('app.name')}</Text><Text style={styles.eyebrow}>{t('app.space')}</Text></View></View>
+        <Pressable accessibilityRole="button" accessibilityLabel={t('profile.title')} onPress={() => router.push('/profile')} style={({ pressed }) => [styles.profile, pressed && styles.pressed]}><Text style={styles.profileText}>{user.email.charAt(0).toUpperCase()}</Text></Pressable>
       </View>
 
       <View style={styles.hero}>
-        <View style={styles.heroTop}><Text style={styles.kicker}>A FRESH START</Text><View style={styles.heroSpark}><Text style={styles.heroSparkText}>✦</Text></View></View>
-        <Text style={styles.heroTitle}>Ready to make progress?</Text>
-        <Text style={styles.heroBody}>A little progress today adds up to something big.</Text>
+        <View style={styles.heroTop}><Text style={styles.kicker}>{t('home.kicker')}</Text><View style={styles.heroSpark}><Text style={styles.heroSparkText}>✦</Text></View></View>
+        <Text style={styles.heroTitle}>{t('home.heroTitle')}</Text>
+        <Text style={styles.heroBody}>{t('home.heroBody')}</Text>
         <View style={styles.stats}>
-          <Pressable accessibilityRole="button" onPress={() => router.push('/study-chat')} style={styles.stat}><Text style={styles.statValue}>{documentCount ?? '—'}</Text><Text style={styles.statLabel}>STUDY FILES  ›</Text></Pressable>
+          <Pressable accessibilityRole="button" onPress={() => router.push('/study-chat')} style={styles.stat}><Text style={styles.statValue}>{documentCount ?? '—'}</Text><Text style={styles.statLabel}>{t('home.studyFiles')}</Text></Pressable>
           <View style={styles.statDivider} />
-          <Pressable accessibilityRole="button" onPress={() => router.push('/planner')} style={styles.stat}><Text style={styles.statValue}>{openTasks ?? '—'}</Text><Text style={styles.statLabel}>OPEN TASKS  ›</Text></Pressable>
+          <Pressable accessibilityRole="button" onPress={() => router.push('/planner')} style={styles.stat}><Text style={styles.statValue}>{openTasks ?? '—'}</Text><Text style={styles.statLabel}>{t('home.openTasks')}</Text></Pressable>
         </View>
       </View>
       {!!summaryError && <Text accessibilityRole="alert" style={{ color: '#a83e3e', fontSize: 10, lineHeight: 15, marginTop: 8 }}>Could not refresh study totals. Check backend connectivity. ({summaryError})</Text>}
 
       {recentDocument && <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/chat/[id]', params: { id: recentDocument.id } })} style={({ pressed }) => [styles.continueCard, pressed && styles.pressed]}>
-        <View style={styles.continueIcon}><Text style={styles.continueIconText}>↗</Text></View><View style={styles.continueText}><Text style={styles.continueEyebrow}>PICK UP WHERE YOU LEFT OFF</Text><Text numberOfLines={1} style={styles.continueTitle}>{recentDocument.title}</Text></View><Text style={styles.continueArrow}>›</Text>
+        <View style={styles.continueIcon}><Text style={styles.continueIconText}>↗</Text></View><View style={styles.continueText}><Text style={styles.continueEyebrow}>{t('home.continue')}</Text><Text numberOfLines={1} style={styles.continueTitle}>{recentDocument.title}</Text></View><Text style={styles.continueArrow}>›</Text>
       </Pressable>}
 
       {missingPermissions > 0 && <Pressable accessibilityRole="button" onPress={() => router.push('/profile')} style={({ pressed }) => [styles.permissionBanner, pressed && styles.pressed]}>
-        <View style={styles.permissionText}><Text style={styles.permissionTitle}>Review app permissions ({missingPermissions} off)</Text><Text style={styles.permissionSub}>Enable Microphone, Camera, and Notifications so every feature works.</Text></View><Text style={styles.permissionArrow}>›</Text>
+        <View style={styles.permissionText}><Text style={styles.permissionTitle}>{t('home.reviewPerms')} ({missingPermissions} {t('home.off')})</Text><Text style={styles.permissionSub}>{t('home.reviewPermsSub')}</Text></View><Text style={styles.permissionArrow}>›</Text>
       </Pressable>}
 
-      <View style={styles.sectionHeader}><View><Text style={styles.section}>Your tools</Text><Text style={styles.sectionSub}>Everything you need to keep moving.</Text></View><Text style={styles.sectionGlyph}>✧</Text></View>
+      <View style={styles.sectionHeader}><View><Text style={styles.section}>{t('home.yourTools')}</Text><Text style={styles.sectionSub}>{t('home.toolsSub')}</Text></View><Text style={styles.sectionGlyph}>✧</Text></View>
       <View style={styles.grid}>
-        {TOOLS.map((tool) => <Pressable key={tool.name} accessibilityRole="button" accessibilityLabel={`Open ${tool.name}`} onPress={() => router.push(tool.route)} style={({ pressed }) => [styles.tile, pressed && styles.tilePressed]}>
-          <View style={[styles.tileIcon, { backgroundColor: tool.tone }]}><Text style={styles.tileIconText}>{tool.icon}</Text></View><Text style={styles.tileTitle}>{tool.name}</Text><Text style={styles.tileDescription}>{tool.detail}</Text><View style={styles.tileArrowWrap}><Text style={styles.tileArrow}>↗</Text></View>
+        {TOOLS.map((tool) => <Pressable key={tool.nameKey} accessibilityRole="button" accessibilityLabel={t(tool.nameKey)} onPress={() => router.push(tool.route)} style={({ pressed }) => [styles.tile, pressed && styles.tilePressed]}>
+          <View style={[styles.tileIcon, { backgroundColor: tool.tone }]}><Text style={styles.tileIconText}>{tool.icon}</Text></View><Text style={styles.tileTitle}>{t(tool.nameKey)}</Text><Text style={styles.tileDescription}>{t(tool.detailKey)}</Text><View style={styles.tileArrowWrap}><Text style={styles.tileArrow}>↗</Text></View>
         </Pressable>)}
       </View>
-      <View style={styles.footer}><View style={styles.footerDot} /><Text numberOfLines={1} style={styles.account}>Signed in as {user.email}</Text><Text style={styles.footerSep}>·</Text><Pressable accessibilityRole="button" onPress={() => { void signOut().then(() => router.replace('/signin')); }}><Text style={styles.signOutLink}>Sign out</Text></Pressable></View>
+      <View style={styles.footer}><View style={styles.footerDot} /><Text numberOfLines={1} style={styles.account}>{t('home.signedInAs')} {user.email}</Text><Text style={styles.footerSep}>·</Text><Pressable accessibilityRole="button" onPress={() => { void signOut().then(() => router.replace('/signin')); }}><Text style={styles.signOutLink}>{t('common.signOut')}</Text></Pressable></View>
     </ScrollView>
   </SafeAreaView>;
 }

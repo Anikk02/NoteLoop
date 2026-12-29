@@ -317,7 +317,7 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
   if (!open) return null;
   const statusText: Record<Status, string> = { idle: 'Ready when you are', connecting: 'Connecting to your tutor', listening: 'I’m listening', thinking: 'Thinking through your question', speaking: 'Your tutor is speaking', error: 'Tutor disconnected' };
   return <div className="fixed inset-0 z-[100] flex items-center justify-center bg-ink-950/55 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="AI voice tutor">
-    <div className="relative flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-white/70 bg-white shadow-2xl">
+    <div className="relative flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-white/70 bg-white shadow-2xl">
       <div className="flex items-center justify-between border-b border-ink-100 px-5 py-4"><div className="min-w-0"><p className="text-[10px] font-bold uppercase tracking-[0.18em] text-brand-700">AI voice tutor</p><h2 className="truncate text-base font-bold text-ink-900">{title}</h2></div><button type="button" onClick={() => { closeSession(); onClose(); }} className="rounded-xl p-2 text-ink-400 hover:bg-ink-50" aria-label="Close tutor"><X className="h-5 w-5" /></button></div>
       <div className="flex flex-col items-center px-6 pb-5 pt-6">
         <div className={`relative flex h-28 w-28 items-center justify-center rounded-full transition-colors ${status === 'speaking' ? 'bg-sky-100 text-sky-700' : status === 'error' ? 'bg-red-100 text-red-600' : 'bg-brand-50 text-brand-700'}`}>

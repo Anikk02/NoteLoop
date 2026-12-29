@@ -10,11 +10,16 @@ interface Props {
 const TITLES: Record<string, { title: string; subtitle: string }> = {
   '/app': { title: 'Dashboard', subtitle: 'Your study command center' },
   '/app/documents': { title: 'Study Chat', subtitle: 'Upload documents and ask questions' },
-  '/app/essays': { title: 'Essay Grading', subtitle: 'Grade essays against a rubric' },
+  '/app/essays': { title: 'Essay & Email Grader', subtitle: 'Evaluate essays and emails against a rubric' },
   '/app/planner': { title: 'Planner', subtitle: 'Assignments, deadlines and priorities' },
   '/app/timetable': { title: 'Timetable', subtitle: 'Your weekly class schedule' },
   '/app/notes': { title: 'Notes', subtitle: 'Capture and organise study notes' },
   '/app/gpa': { title: 'GPA Calculator', subtitle: 'Track your grade point average' },
+  '/app/practice': { title: 'Practice & Focus', subtitle: 'Flashcards, quizzes and focus timer' },
+  '/app/audio-recap': { title: 'Audio Recap', subtitle: 'Listen to a spoken summary' },
+  '/app/syllabus': { title: 'Syllabus to Plan', subtitle: 'Import deadlines and classes' },
+  '/app/snap-solve': { title: 'Snap to Solve', subtitle: 'Photo help and step-by-step explanations' },
+  '/app/profile': { title: 'Profile', subtitle: 'Manage your account and GPA scale' },
 };
 
 export default function TopBar({ onMenuClick }: Props) {

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..dependencies import get_db
+from ..language import language_instruction
 from ..models import Document, User
 from ..security import get_current_user
 
@@ -35,10 +36,12 @@ async def create_live_session(
     if not settings.gemini_api_key:
         raise HTTPException(503, "AI chat is not configured. Set GEMINI_API_KEY in .env.")
 
+    lang_hint = language_instruction(user.preferred_language)
     instructions = (
         "You are Chat Scholar, a friendly voice tutor. Explain the selected study document clearly, "
         "ask short follow-up questions when useful, and answer only from the document. If the answer "
-        "is not in the document, say so. Keep spoken answers concise.\n\n"
+        "is not in the document, say so. Keep spoken answers concise.\n"
+        f"LANGUAGE: {lang_hint} Speak and respond in that language.\n\n"
         f"DOCUMENT TITLE: {document.title}\nDOCUMENT TEXT:\n{document.content[:60000]}"
     )
     now = datetime.now(timezone.utc)

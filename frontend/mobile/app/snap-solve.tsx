@@ -3,6 +3,7 @@ import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { apiFetch } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 import FormattedAnswer from '@/components/FormattedAnswer';
 
 async function postJson(path: string, body: unknown) {
@@ -14,6 +15,7 @@ async function postJson(path: string, body: unknown) {
 
 export default function SnapSolve() {
   const router = useRouter();
+  const { t } = useI18n();
   const [imageAnswer, setImageAnswer] = useState('');
   const [imageSaved, setImageSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -74,21 +76,21 @@ export default function SnapSolve() {
   return (
     <ScrollView style={styles.page} contentContainerStyle={styles.content}>
       <Pressable onPress={() => router.canGoBack() ? router.back() : router.replace('/home')} accessibilityRole="button" style={styles.back}>
-        <Text style={styles.backText}>‹  YOUR STUDY SPACE</Text>
+        <Text style={styles.backText}>{t('common.backSpace')}</Text>
       </Pressable>
-      <Text style={styles.eyebrow}>VISUAL TUTOR</Text>
-      <Text style={styles.title}>Snap to Solve</Text>
-      <Text style={styles.subtitle}>Photograph a handwritten problem, textbook diagram, or board notes for a clean step-by-step explanation.</Text>
+      <Text style={styles.eyebrow}>{t('snap.eyebrow')}</Text>
+      <Text style={styles.title}>{t('snap.title')}</Text>
+      <Text style={styles.subtitle}>{t('snap.subtitle')}</Text>
 
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>Upload or capture an image</Text>
-        <Text style={styles.helper}>Use clear lighting so equations and diagrams are easy to read.</Text>
+        <Text style={styles.cardTitle}>{t('snap.uploadTitle')}</Text>
+        <Text style={styles.helper}>{t('snap.uploadBody')}</Text>
         <View style={styles.actions}>
           <Pressable accessibilityRole="button" disabled={busy} onPress={() => void takePhoto()} style={[styles.primaryButton, busy && styles.disabled]}>
-            <Text style={styles.primaryText}>{busy ? 'Reading image…' : '▧  Take a photo'}</Text>
+            <Text style={styles.primaryText}>{busy ? t('common.readingPhoto') : t('common.takePhoto')}</Text>
           </Pressable>
           <Pressable accessibilityRole="button" disabled={busy} onPress={() => void pickPhoto()} style={[styles.secondaryButton, busy && styles.disabled]}>
-            <Text style={styles.secondaryText}>Choose from gallery</Text>
+            <Text style={styles.secondaryText}>{t('common.chooseGallery')}</Text>
           </Pressable>
         </View>
         {busy && <ActivityIndicator color="#0f766e" style={styles.loader} />}
@@ -98,10 +100,10 @@ export default function SnapSolve() {
 
       {!!imageAnswer && (
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Step-by-step explanation</Text>
+          <Text style={styles.cardTitle}>{t('snap.resultTitle')}</Text>
           <FormattedAnswer text={imageAnswer} style={styles.answer} />
           <Pressable accessibilityRole="button" disabled={imageSaved} onPress={() => void saveToNotes()} style={[styles.secondaryButton, imageSaved && styles.savedButton]}>
-            <Text style={[styles.secondaryText, imageSaved && styles.savedText]}>{imageSaved ? '✓  Saved to Notes' : 'Save solution to Notes'}</Text>
+            <Text style={[styles.secondaryText, imageSaved && styles.savedText]}>{imageSaved ? t('common.savedToNotes') : t('snap.saveBtn')}</Text>
           </Pressable>
         </View>
       )}

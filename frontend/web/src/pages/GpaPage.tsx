@@ -78,9 +78,9 @@ export default function GpaPage() {
   return (
     <div className="mx-auto max-w-4xl space-y-6 animate-fade-up">
       {/* GPA display */}
-      <div className="flex flex-col items-center rounded-3xl bg-gradient-to-br from-ink-800 to-ink-900 p-8 text-white shadow-lift">
+      <div className="flex flex-col items-center rounded-3xl bg-gradient-to-br from-ink-800 to-ink-900 p-6 text-center text-white shadow-lift sm:p-8">
         <p className="text-xs font-semibold uppercase tracking-widest text-ink-400">Cumulative GPA · {country === 'IN' ? 'India' : 'USA'} · / {country === 'IN' ? '10.00' : '4.00'}</p>
-        <p className="mt-2 font-display text-6xl font-bold tabular-nums">{gpa.toFixed(2)}</p>
+        <p className="mt-2 font-display text-5xl font-bold tabular-nums sm:text-6xl">{gpa.toFixed(2)}</p>
         <p className="mt-1 text-sm text-brand-300">{gpaLabel}</p>
         <p className="mt-4 text-xs text-ink-400">
           {totalCredits} credits across {courses?.length ?? 0} courses
@@ -97,7 +97,7 @@ export default function GpaPage() {
           <Plus className="h-4 w-4" /> Add course
         </button>
       </div>
-      <section className="rounded-2xl border border-ink-100 bg-white p-4 shadow-card"><label className="label-base" htmlFor="gpa-program">Program / degree</label><select id="gpa-program" className="input-base mt-1" value={programId} onChange={e=>{setProgramId(e.target.value);const p=programs?.find(x=>x.id===e.target.value);if(p)setCountry(p.country as 'US'|'IN');}}><option value="">{programsLoading?'Loading programs…':programs?.length?'Choose a program':'No program saved yet'}</option>{(programs??[]).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>{programError&&<p className="mt-2 text-sm text-red-600">Could not load programs: {programError}. Restart backend after applying migrations.</p>}<div className="mt-3 flex gap-2"><input className="input-base" placeholder="Add another program" value={programName} onChange={e=>setProgramName(e.target.value)}/><button className="rounded-xl border px-3" onClick={()=>void addProgram()}>Add</button></div></section>
+      <section className="rounded-2xl border border-ink-100 bg-white p-4 shadow-card"><label className="label-base" htmlFor="gpa-program">Program / degree</label><select id="gpa-program" className="input-base mt-1" value={programId} onChange={e=>{setProgramId(e.target.value);const p=programs?.find(x=>x.id===e.target.value);if(p)setCountry(p.country as 'US'|'IN');}}><option value="">{programsLoading?'Loading programs…':programs?.length?'Choose a program':'No program saved yet'}</option>{(programs??[]).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>{programError&&<p className="mt-2 text-sm text-red-600">Could not load programs: {programError}. Restart backend after applying migrations.</p>}<div className="mt-3 flex flex-col gap-2 sm:flex-row"><input className="input-base flex-1" placeholder="Add another program" value={programName} onChange={e=>setProgramName(e.target.value)}/><button className="button-secondary shrink-0" onClick={()=>void addProgram()}>Add</button></div></section>
 
       {loading ? (
         <div className="flex justify-center py-12">
@@ -112,44 +112,66 @@ export default function GpaPage() {
           onAction={() => setModalOpen(true)}
         />
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-ink-100 bg-white shadow-card">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-ink-100 text-left text-xs uppercase tracking-wide text-ink-500">
-                <th className="px-5 py-3 font-semibold">Semester</th>
-                <th className="px-5 py-3 font-semibold">Course</th>
-                <th className="px-5 py-3 font-semibold">Credits</th>
-                <th className="px-5 py-3 font-semibold">Grade</th>
-                <th className="px-5 py-3 font-semibold">Points</th>
-                <th className="px-5 py-3" />
-              </tr>
-            </thead>
-            <tbody>
-              {programCourses.map((c) => (
-                <tr key={c.id} className="group border-b border-ink-50 transition last:border-0 hover:bg-ink-50/60">
-                  <td className="px-5 py-3.5 text-ink-600">{c.semester || 'Semester 1'}</td>
-                  <td className="px-5 py-3.5 font-medium text-ink-900">{c.name}</td>
-                  <td className="px-5 py-3.5 text-ink-600">{c.credits}</td>
-                  <td className="px-5 py-3.5">
-                    <span className="rounded-full bg-ink-100 px-2.5 py-1 text-xs font-semibold text-ink-700">{c.letter_grade}</span>
-                  </td>
-                  <td className="px-5 py-3.5 tabular-nums text-ink-600">
-                    {(COUNTRY_GRADE_POINTS[(c.country as 'US' | 'IN') || 'US'][c.letter_grade] ?? 0).toFixed(1)}
-                  </td>
-                  <td className="px-5 py-3.5 text-right">
-                    <button
-                      onClick={() => setDeleteTarget(c)}
-                      className="rounded-lg p-1.5 text-ink-300 opacity-0 transition hover:bg-red-50 hover:text-red-500 group-hover:opacity-100"
-                      aria-label={`Delete ${c.name}`}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </td>
+        <>
+          <div className="space-y-2.5 md:hidden">
+            {programCourses.map((c) => (
+              <div key={c.id} className="flex items-center justify-between gap-3 rounded-2xl border border-ink-100 bg-white p-4 shadow-card">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold text-ink-900">{c.name}</p>
+                  <p className="mt-0.5 text-xs text-ink-500">
+                    {c.semester || 'Semester 1'} · {c.credits} cr · {(COUNTRY_GRADE_POINTS[(c.country as 'US' | 'IN') || 'US'][c.letter_grade] ?? 0).toFixed(1)} pts
+                  </p>
+                </div>
+                <span className="shrink-0 rounded-full bg-ink-100 px-2.5 py-1 text-xs font-semibold text-ink-700">{c.letter_grade}</span>
+                <button
+                  onClick={() => setDeleteTarget(c)}
+                  className="rounded-lg p-1.5 text-ink-400 hover:bg-red-50 hover:text-red-500"
+                  aria-label={`Delete ${c.name}`}
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+          <div className="hidden overflow-x-auto rounded-2xl border border-ink-100 bg-white shadow-card md:block">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-ink-100 text-left text-xs uppercase tracking-wide text-ink-500">
+                  <th className="px-5 py-3 font-semibold">Semester</th>
+                  <th className="px-5 py-3 font-semibold">Course</th>
+                  <th className="px-5 py-3 font-semibold">Credits</th>
+                  <th className="px-5 py-3 font-semibold">Grade</th>
+                  <th className="px-5 py-3 font-semibold">Points</th>
+                  <th className="px-5 py-3" />
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {programCourses.map((c) => (
+                  <tr key={c.id} className="group border-b border-ink-50 transition last:border-0 hover:bg-ink-50/60">
+                    <td className="px-5 py-3.5 text-ink-600">{c.semester || 'Semester 1'}</td>
+                    <td className="px-5 py-3.5 font-medium text-ink-900">{c.name}</td>
+                    <td className="px-5 py-3.5 text-ink-600">{c.credits}</td>
+                    <td className="px-5 py-3.5">
+                      <span className="rounded-full bg-ink-100 px-2.5 py-1 text-xs font-semibold text-ink-700">{c.letter_grade}</span>
+                    </td>
+                    <td className="px-5 py-3.5 tabular-nums text-ink-600">
+                      {(COUNTRY_GRADE_POINTS[(c.country as 'US' | 'IN') || 'US'][c.letter_grade] ?? 0).toFixed(1)}
+                    </td>
+                    <td className="px-5 py-3.5 text-right">
+                      <button
+                        onClick={() => setDeleteTarget(c)}
+                        className="rounded-lg p-1.5 text-ink-300 opacity-0 transition hover:bg-red-50 hover:text-red-500 group-hover:opacity-100"
+                        aria-label={`Delete ${c.name}`}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
 
       <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Add course">
@@ -158,11 +180,11 @@ export default function GpaPage() {
             <label className="label-base" htmlFor="course-name">Course name</label>
             <input id="course-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Calculus II" className="input-base" autoFocus />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div><label className="label-base" htmlFor="course-country">Country / scale</label><select id="course-country" className="input-base" value={country} onChange={(e) => { const next = e.target.value as 'US' | 'IN'; setCountry(next); setGrade(Object.keys(COUNTRY_GRADE_POINTS[next])[0]); }}><option value="US">USA · 4.0</option><option value="IN">India · 10.0</option></select></div>
             <div><label className="label-base" htmlFor="course-semester">Semester</label><input id="course-semester" value={semester} onChange={(e) => setSemester(e.target.value)} className="input-base" placeholder="e.g. Fall 2026" /></div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="label-base" htmlFor="course-credits">Credits</label>
               <input id="course-credits" type="number" min="0.5" step="0.5" value={credits} onChange={(e) => setCredits(e.target.value)} className="input-base" />

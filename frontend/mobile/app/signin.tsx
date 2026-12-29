@@ -2,19 +2,22 @@ import { FormEvent, useState } from 'react';
 import { Link, useRouter } from 'expo-router';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useAuth } from '@/lib/auth';
+import { useI18n } from '@/lib/i18n';
 
 export default function SignIn() {
-  const { signIn } = useAuth(); const router = useRouter();
+  const { signIn } = useAuth();
+  const { t } = useI18n();
+  const router = useRouter();
   const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   const submit = async () => { setBusy(true); setError(''); try { await signIn(email.trim(), password); router.replace('/home'); } catch (reason) { setError(reason instanceof Error ? reason.message : 'Please try again.'); } finally { setBusy(false); } };
   return <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === 'ios' ? 'padding' : undefined}><View style={styles.card}>
-    <View style={styles.brand}><Text style={styles.cap}>✦</Text><Text style={styles.brandText}>NoteLoop</Text></View>
-    <Text style={styles.title}>Welcome back</Text><Text style={styles.subtitle}>Sign in to continue your study session.</Text>
-    <Text style={styles.label}>Email</Text><TextInput style={styles.input} autoCapitalize="none" autoComplete="email" keyboardType="email-address" placeholder="you@example.com" value={email} onChangeText={setEmail} />
-    <Text style={styles.label}>Password</Text><TextInput style={styles.input} secureTextEntry autoComplete="current-password" placeholder="At least 8 characters" value={password} onChangeText={setPassword} />
+    <View style={styles.brand}><Text style={styles.cap}>✦</Text><Text style={styles.brandText}>{t('app.name')}</Text></View>
+    <Text style={styles.title}>{t('auth.welcomeBack')}</Text><Text style={styles.subtitle}>{t('auth.signInSub')}</Text>
+    <Text style={styles.label}>{t('auth.email')}</Text><TextInput style={styles.input} autoCapitalize="none" autoComplete="email" keyboardType="email-address" placeholder="you@example.com" value={email} onChangeText={setEmail} />
+    <Text style={styles.label}>{t('auth.password')}</Text><TextInput style={styles.input} secureTextEntry autoComplete="current-password" placeholder={t('auth.passwordHint')} value={password} onChangeText={setPassword} />
     {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
-    <Pressable accessibilityRole="button" onPress={() => void submit()} disabled={busy} style={styles.button}>{busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Sign in</Text>}</Pressable>
-    <Text style={styles.footer}>New to NoteLoop? <Link href="/signup" style={styles.link}>Create an account</Link></Text>
+    <Pressable accessibilityRole="button" onPress={() => void submit()} disabled={busy} style={styles.button}>{busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>{t('auth.signIn')}</Text>}</Pressable>
+    <Text style={styles.footer}>{t('auth.newTo')} <Link href="/signup" style={styles.link}>{t('auth.createAccount')}</Link></Text>
   </View></KeyboardAvoidingView>;
 }
 

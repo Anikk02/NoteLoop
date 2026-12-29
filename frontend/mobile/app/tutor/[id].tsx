@@ -6,6 +6,7 @@ import * as Speech from 'expo-speech';
 import { ActivityIndicator, Animated, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { apiFetch } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 import FormattedAnswer from '@/components/FormattedAnswer';
 
 type Line = { role: 'user' | 'assistant'; text: string };
@@ -75,13 +76,15 @@ async function setPlaybackAudioMode() {
   }).catch(() => undefined);
 }
 
-async function playPcmResponse(chunks: Uint8Array[], sampleRate: number, registerCancel: (cancel: () => void) => void) {
-  if (!chunks.length) return;
+async function writeWavSegment(chunks: Uint8Array[], sampleRate: number) {
   const cacheDirectory = FileSystem.cacheDirectory;
   if (!cacheDirectory) throw new Error('Audio cache is unavailable on this device.');
-  const uri = `${cacheDirectory}gemini-live-${Date.now()}.wav`;
+  const uri = `${cacheDirectory}gemini-live-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.wav`;
   await FileSystem.writeAsStringAsync(uri, pcmWavBase64(chunks, sampleRate), { encoding: FileSystem.EncodingType.Base64 });
-  await setPlaybackAudioMode();
+  return uri;
+}
+
+async function playWavUri(uri: string, registerCancel: (cancel: () => void) => void) {
   const player = createAudioPlayer({ uri });
   player.muted = false;
   player.volume = 1.0;
@@ -89,7 +92,7 @@ async function playPcmResponse(chunks: Uint8Array[], sampleRate: number, registe
     await new Promise<void>((resolve, reject) => {
       let settled = false;
       const finish = () => { if (settled) return; settled = true; clearTimeout(timeout); subscription.remove(); resolve(); };
-      const timeout = setTimeout(() => { if (settled) return; settled = true; subscription.remove(); reject(new Error('Tutor audio playback timed out.')); }, 120000);
+      const timeout = setTimeout(() => { if (settled) return; settled = true; subscription.remove(); reject(new Error('Tutor audio playback timed out.')); }, 60000);
       const subscription = player.addListener('playbackStatusUpdate', (status) => {
         if (status.error) { if (settled) return; settled = true; clearTimeout(timeout); subscription.remove(); reject(new Error(status.error)); }
         else if (status.didJustFinish) finish();
@@ -130,10 +133,16 @@ export default function LiveTutor() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { speechLocale, t } = useI18n();
   const socketRef = useRef<WebSocket | null>(null);
   const cancelPlaybackRef = useRef<(() => void) | null>(null);
   const responseRef = useRef('');
   const responseAudioRef = useRef<Uint8Array[]>([]);
+  const pendingBytesRef = useRef(0);
+  const audioQueueRef = useRef<{ uri: string }[]>([]);
+  const playingQueueRef = useRef(false);
+  const turnCompleteRef = useRef(false);
+  const hadAudioInTurnRef = useRef(false);
   const outputSampleRateRef = useRef(24000);
   const finishingRef = useRef(false);
   const outputStartedRef = useRef(false);
@@ -143,7 +152,6 @@ export default function LiveTutor() {
   const statusRef = useRef<'idle' | 'connecting' | 'listening' | 'speaking' | 'error'>('idle');
   const [status, setStatus] = useState<'idle' | 'connecting' | 'listening' | 'speaking' | 'error'>('idle');
   const [connectHint, setConnectHint] = useState('Getting your microphone and PDF ready');
-  const [speakHint, setSpeakHint] = useState('Preparing spoken response…');
   const [messages, setMessages] = useState<Line[]>([]);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState('');
@@ -202,6 +210,12 @@ export default function LiveTutor() {
     socketRef.current = null;
     cancelPlaybackRef.current?.();
     cancelPlaybackRef.current = null;
+    audioQueueRef.current = [];
+    playingQueueRef.current = false;
+    responseAudioRef.current = [];
+    pendingBytesRef.current = 0;
+    turnCompleteRef.current = false;
+    hadAudioInTurnRef.current = false;
     Speech.stop();
     setStatus('idle');
   }, [stopMic]);
@@ -226,7 +240,7 @@ export default function LiveTutor() {
       if (!body?.token || !body?.model) throw new Error('The backend returned an incomplete Gemini Live session.');
       setConnectHint('Session created. Opening live connection…');
       const modelName = String(body.model).startsWith('models/') ? String(body.model) : `models/${body.model}`;
-      responseRef.current = ''; responseAudioRef.current = []; finishingRef.current = false; outputStartedRef.current = false; outputSampleRateRef.current = 24000;
+      responseRef.current = ''; responseAudioRef.current = []; pendingBytesRef.current = 0; audioQueueRef.current = []; playingQueueRef.current = false; turnCompleteRef.current = false; hadAudioInTurnRef.current = false; finishingRef.current = false; outputStartedRef.current = false; outputSampleRateRef.current = 24000;
       const socket = new WebSocket(`${LIVE_URL}?access_token=${encodeURIComponent(body.token)}`);
       socket.binaryType = 'arraybuffer';
       socketRef.current = socket;
@@ -241,6 +255,69 @@ export default function LiveTutor() {
         if (socketRef.current !== socket) return;
         setConnectHint('Connected. Finalizing tutor session…');
         socket.send(JSON.stringify({ setup: { model: modelName, generationConfig: { responseModalities: ['AUDIO'] }, inputAudioTranscription: {}, outputAudioTranscription: {} } }));
+      };
+
+      const completeTurnIfDone = () => {
+        if (socketRef.current !== socket) return;
+        if (!turnCompleteRef.current || playingQueueRef.current || audioQueueRef.current.length > 0 || finishingRef.current) return;
+        finishingRef.current = true;
+        void (async () => {
+          const answer = responseRef.current.trim();
+          if (!hadAudioInTurnRef.current && answer) {
+            await setPlaybackAudioMode();
+            await Speech.stop();
+            await new Promise<void>((resolve) => Speech.speak(answer, { language: speechLocale, rate: 1.0, pitch: 1.0, onDone: () => resolve(), onStopped: () => resolve(), onError: () => resolve() }));
+          }
+          cancelPlaybackRef.current = null;
+          if (socketRef.current !== socket) return;
+          if (answer) setMessages((previous) => [...previous, { role: 'assistant', text: answer }]);
+          responseRef.current = ''; responseAudioRef.current = []; pendingBytesRef.current = 0; turnCompleteRef.current = false; hadAudioInTurnRef.current = false; finishingRef.current = false; outputStartedRef.current = false; setDraft('');
+          await startMic(socket).catch((reason) => {
+            if (socketRef.current !== socket) return;
+            setError(redactSecretText(reason instanceof Error ? reason.message : 'Could not restart microphone.'));
+            statusRef.current = 'error';
+            setStatus('error');
+          });
+        })();
+      };
+
+      const drainAudioQueue = () => {
+        if (playingQueueRef.current || socketRef.current !== socket) return;
+        const next = audioQueueRef.current.shift();
+        if (!next) {
+          completeTurnIfDone();
+          return;
+        }
+        playingQueueRef.current = true;
+        void (async () => {
+          try {
+            await setPlaybackAudioMode();
+            await playWavUri(next.uri, (cancel) => { cancelPlaybackRef.current = cancel; });
+          } catch (playbackError) {
+            setError(playbackError instanceof Error ? playbackError.message : 'Could not play tutor audio.');
+          } finally {
+            cancelPlaybackRef.current = null;
+            playingQueueRef.current = false;
+            if (socketRef.current === socket) drainAudioQueue();
+          }
+        })();
+      };
+
+      const flushPcmBatch = () => {
+        if (!responseAudioRef.current.length) return;
+        const chunks = responseAudioRef.current;
+        const rate = outputSampleRateRef.current;
+        responseAudioRef.current = [];
+        pendingBytesRef.current = 0;
+        void writeWavSegment(chunks, rate)
+          .then((uri) => {
+            if (socketRef.current !== socket) return;
+            audioQueueRef.current.push({ uri });
+            drainAudioQueue();
+          })
+          .catch((err) => {
+            setError(err instanceof Error ? err.message : 'Could not buffer tutor audio.');
+          });
       };
       const handleMessage = (data: Record<string, any> | null) => {
         if (!data || socketRef.current !== socket) return;
@@ -281,46 +358,26 @@ export default function LiveTutor() {
         for (const part of server.modelTurn?.parts ?? []) {
           const encoded = part.inlineData?.data;
           if (!encoded) continue;
+          hadAudioInTurnRef.current = true;
           if (!outputStartedRef.current) {
             outputStartedRef.current = true;
-            setSpeakHint('Preparing spoken answer…');
             setStatus('speaking');
             void stopMic();
           }
           const sampleRate = Number(part.inlineData?.mimeType?.match(/rate=(\d+)/)?.[1] || 24000);
           outputSampleRateRef.current = sampleRate;
-          responseAudioRef.current.push(fromBase64(encoded));
+          const bytes = fromBase64(encoded);
+          responseAudioRef.current.push(bytes);
+          pendingBytesRef.current += bytes.length;
+          // Stream in ~400ms batches (19,200 bytes at 24kHz 16-bit mono) so Gemini 4 Live speaks immediately
+          if (pendingBytesRef.current >= 19200) flushPcmBatch();
         }
-        if (server.turnComplete && !finishingRef.current) {
-          finishingRef.current = true;
-          setStatus('speaking');
-          void (async () => {
-            await stopMic();
-            const answer = responseRef.current.trim();
-            setSpeakHint('Explaining the answer from your PDF');
-            const speakFallback = async () => {
-              await setPlaybackAudioMode();
-              await Speech.stop();
-              await new Promise<void>((resolve) => Speech.speak(answer, { rate: 1.0, pitch: 1.0, onDone: () => resolve(), onStopped: () => resolve(), onError: () => resolve() }));
-            };
-            try {
-              if (responseAudioRef.current.length) await playPcmResponse(responseAudioRef.current, outputSampleRateRef.current, (cancel) => { cancelPlaybackRef.current = cancel; });
-              else if (answer) await speakFallback();
-            } catch (playbackError) {
-              if (answer) await speakFallback();
-              else setError(playbackError instanceof Error ? playbackError.message : 'Could not play tutor audio.');
-            }
-            cancelPlaybackRef.current = null;
-            if (socketRef.current !== socket) return;
-            if (answer) setMessages((previous) => [...previous, { role: 'assistant', text: answer }]);
-            responseRef.current = ''; responseAudioRef.current = []; finishingRef.current = false; outputStartedRef.current = false; setDraft('');
-            await startMic(socket).catch((reason) => {
-              if (socketRef.current !== socket) return;
-              setError(redactSecretText(reason instanceof Error ? reason.message : 'Could not restart microphone.'));
-              statusRef.current = 'error';
-              setStatus('error');
-            });
-          })();
+        if (server.turnComplete) {
+          turnCompleteRef.current = true;
+          void stopMic();
+          if (responseRef.current.trim() || hadAudioInTurnRef.current) setStatus('speaking');
+          flushPcmBatch();
+          completeTurnIfDone();
         }
       };
       socket.onmessage = (event) => {
@@ -367,18 +424,18 @@ export default function LiveTutor() {
   };
 
   return <View style={[styles.page, { paddingTop: Math.max(insets.top, 16), paddingBottom: Math.max(insets.bottom, 14) }]}>
-    <View style={styles.header}><Pressable onPress={() => { endSession(); router.canGoBack() ? router.back() : router.replace('/study-chat'); }} accessibilityRole="button"><Text style={styles.back}>‹ Back</Text></Pressable><Text style={styles.heading}>Voice tutor</Text><View style={{ width: 48 }} /></View>
-    <Text style={styles.subtitle}>Ask about this PDF out loud. The tutor listens and speaks its explanation.</Text>
+    <View style={styles.header}><Pressable onPress={() => { endSession(); router.canGoBack() ? router.back() : router.replace('/study-chat'); }} accessibilityRole="button"><Text style={styles.back}>{t('common.back')}</Text></Pressable><Text style={styles.heading}>{t('tutor.title')}</Text><View style={{ width: 48 }} /></View>
+    <Text style={styles.subtitle}>{t('tutor.subtitle')}</Text>
     <ScrollView style={styles.thread} contentContainerStyle={styles.threadContent}>
       {messages.map((message, index) => <View key={`${index}-${message.role}`} style={[styles.bubble, message.role === 'user' ? styles.userBubble : styles.assistantBubble]}>{message.role === 'assistant' ? <FormattedAnswer text={message.text} style={styles.message} /> : <Text style={[styles.message, styles.userMessage]}>{message.text}</Text>}</View>)}
       {!!draft && <View style={styles.bubble}><FormattedAnswer text={draft} style={styles.message} /></View>}
-      {messages.length === 0 && <Text style={styles.empty}>Start a session, then ask a question about the selected document.</Text>}
+      {messages.length === 0 && <Text style={styles.empty}>{t('tutor.empty')}</Text>}
     </ScrollView>
     {!!error && status !== 'error' && <Text style={styles.error}>{error}</Text>}
-    {status === 'idle' || status === 'error' ? <Pressable accessibilityRole="button" onPress={() => void begin()} style={styles.startButton}><Text style={styles.buttonText}>{status === 'error' ? 'Reconnect tutor' : 'Start voice tutor'}</Text></Pressable> : <View style={styles.activePanel}><View style={styles.statusLine}>{status === 'connecting' && <ActivityIndicator color="#0f766e" />}<Text style={styles.statusText}>{status === 'connecting' ? 'Connecting to tutor…' : status === 'speaking' ? 'Tutor is speaking…' : 'Listening…'}</Text></View><Pressable accessibilityRole="button" onPress={endSession} style={styles.endButton}><Text style={styles.endText}>End session</Text></Pressable></View>}
-    {status === 'listening' && <View style={styles.typeRow}><TextInput value={draft} onChangeText={setDraft} placeholder="Or type a question" placeholderTextColor="#94a3b8" style={styles.input} onSubmitEditing={sendText} returnKeyType="send" /><Pressable accessibilityRole="button" onPress={sendText} style={styles.send}><Text style={styles.sendText}>Send</Text></Pressable></View>}
-    {(status === 'connecting' || status === 'listening' || status === 'speaking') && <View pointerEvents="none" accessibilityLiveRegion="polite" style={styles.liveOverlay}><View style={styles.liveCard}>{status === 'connecting' ? <ActivityIndicator size="large" color="#0e9f73" /> : <View style={styles.liveOrbWrap}><Animated.View style={[styles.pulseRing, { transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.3] }) }], opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.65, 0.16] }) }]} /><View style={[styles.liveIcon, status === 'speaking' && styles.liveIconSpeaking]}><Text style={styles.liveIconText}>{status === 'speaking' ? '✦' : '●'}</Text></View></View>}<Text style={styles.liveTitle}>{status === 'connecting' ? 'Connecting to your tutor' : status === 'speaking' ? (speakHint === 'Preparing spoken answer…' ? 'Preparing answer' : 'Your tutor is speaking') : 'I’m listening'}</Text><Text style={styles.liveHint}>{status === 'connecting' ? connectHint : status === 'speaking' ? speakHint : 'Ask a question about this document'}</Text>{status !== 'connecting' && <View style={styles.wave}>{[0, 1, 2, 3, 4, 5, 6].map((bar) => <Animated.View key={bar} style={[styles.waveBar, { height: 8 + ((bar * 7) % 13), opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1] }) }]} />)}</View>}</View></View>}
-    {status === 'error' && <View pointerEvents="none" style={styles.errorOverlay}><View style={styles.errorCard}><Text style={styles.errorTitle}>Tutor isn’t connected</Text><Text style={styles.errorMessage}>{error || 'The voice session ended before listening started. Tap reconnect to try again.'}</Text></View></View>}
+    {status === 'idle' || status === 'error' ? <Pressable accessibilityRole="button" onPress={() => void begin()} style={styles.startButton}><Text style={styles.buttonText}>{status === 'error' ? t('tutor.reconnect') : t('tutor.start')}</Text></Pressable> : <View style={styles.activePanel}><View style={styles.statusLine}>{status === 'connecting' && <ActivityIndicator color="#0f766e" />}<Text style={styles.statusText}>{status === 'connecting' ? t('tutor.connecting') : status === 'speaking' ? t('tutor.speaking') : t('tutor.listening')}</Text></View><Pressable accessibilityRole="button" onPress={endSession} style={styles.endButton}><Text style={styles.endText}>{t('tutor.end')}</Text></Pressable></View>}
+    {status === 'listening' && <View style={styles.typeRow}><TextInput value={draft} onChangeText={setDraft} placeholder={t('tutor.typePlaceholder')} placeholderTextColor="#94a3b8" style={styles.input} onSubmitEditing={sendText} returnKeyType="send" /><Pressable accessibilityRole="button" onPress={sendText} style={styles.send}><Text style={styles.sendText}>{t('common.send')}</Text></Pressable></View>}
+    {(status === 'connecting' || status === 'listening' || status === 'speaking') && <View pointerEvents="none" accessibilityLiveRegion="polite" style={styles.liveOverlay}><View style={styles.liveCard}>{status === 'connecting' ? <ActivityIndicator size="large" color="#0e9f73" /> : <View style={styles.liveOrbWrap}><Animated.View style={[styles.pulseRing, { transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.3] }) }], opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.65, 0.16] }) }]} /><View style={[styles.liveIcon, status === 'speaking' && styles.liveIconSpeaking]}><Text style={styles.liveIconText}>{status === 'speaking' ? '✦' : '●'}</Text></View></View>}<Text style={styles.liveTitle}>{status === 'connecting' ? t('tutor.connecting') : status === 'speaking' ? t('tutor.speaking') : t('tutor.listening')}</Text><Text style={styles.liveHint}>{status === 'connecting' ? connectHint : status === 'speaking' ? t('tutor.speakingHint') : t('tutor.askHint')}</Text>{status !== 'connecting' && <View style={styles.wave}>{[0, 1, 2, 3, 4, 5, 6].map((bar) => <Animated.View key={bar} style={[styles.waveBar, { height: 8 + ((bar * 7) % 13), opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1] }) }]} />)}</View>}</View></View>}
+    {status === 'error' && <View pointerEvents="none" style={styles.errorOverlay}><View style={styles.errorCard}><Text style={styles.errorTitle}>{t('tutor.notConnected')}</Text><Text style={styles.errorMessage}>{error || 'The voice session ended before listening started. Tap reconnect to try again.'}</Text></View></View>}
   </View>;
 }
 

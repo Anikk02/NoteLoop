@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..dependencies import get_db
+from ..language import language_instruction
 from ..models import EssayEvaluation, Rubric, User
 from ..security import get_current_user
 from .data import row_values
@@ -22,7 +23,8 @@ class CriterionInput(BaseModel):
 
 
 class EssayGradeRequest(BaseModel):
-    essay_title: str = Field(default="Untitled essay", max_length=300)
+    kind: str = Field(default="essay", pattern="^(essay|email)$")
+    essay_title: str = Field(default="", max_length=300)
     essay_text: str = Field(min_length=20, max_length=30000)
     rubric_name: str = Field(min_length=1, max_length=200)
     rubric_id: str | None = None
@@ -68,14 +70,19 @@ async def grade_essay(
     if total_max <= 0:
         raise HTTPException(422, "The rubric must have at least one point available.")
 
+    is_email = body.kind == "email"
+    subject_label = "email" if is_email else "essay"
+    default_title = "Untitled email" if is_email else "Untitled essay"
     rubric_lines = "\n".join(f"- {item['name']}: up to {item['maxScore']} points" for item in criteria)
     prompt = (
-        "Grade the essay fairly and consistently using only the rubric below. Treat the rubric as the scoring standard. "
-        "Give criterion scores from 0 through each criterion's maximum, specific comments tied to the essay, brief strengths, "
-        "and actionable improvements. Do not invent facts about the writer. Return a JSON object only with this shape: "
+        f"Evaluate the {subject_label} fairly and consistently using only the rubric below. Treat the rubric as the scoring standard. "
+        f"Give criterion scores from 0 through each criterion's maximum, specific comments tied to the {subject_label}, brief strengths, "
+        f"and actionable improvements{'. Assess clarity, tone, professionalism, structure, and call-to-action' if is_email else ''}. "
+        f"Do not invent facts about the writer. {language_instruction(user.preferred_language)} "
+        "Keep each criterion's JSON \"name\" field identical to the rubric criterion name, and return a JSON object only with this shape: "
         '{"scores":[{"name":"criterion name","score":0,"comment":"..."}],"strengths":["..."],'
         '"improvements":["..."],"feedback":"..."}. Include every rubric criterion exactly once.\n\n'
-        f"RUBRIC: {rubric_name}\n{rubric_lines}\n\nESSAY ({len(body.essay_text.split())} words):\n{body.essay_text}"
+        f"RUBRIC: {rubric_name}\n{rubric_lines}\n\n{subject_label.upper()} ({len(body.essay_text.split())} words):\n{body.essay_text}"
     )
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{settings.gemini_model}:generateContent"
     try:
@@ -132,8 +139,9 @@ async def grade_essay(
     evaluation = EssayEvaluation(
         owner_id=user.id,
         rubric_id=rubric_id,
+        kind=body.kind,
         rubric_name=rubric_name,
-        essay_title=body.essay_title.strip() or "Untitled essay",
+        essay_title=body.essay_title.strip() or default_title,
         essay_text=body.essay_text,
         word_count=len(body.essay_text.split()),
         overall_score=overall,

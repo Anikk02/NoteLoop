@@ -2,7 +2,8 @@ import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 const TOKEN_KEY = 'scholarchat_access_token';
-interface User { id: string; email: string; full_name: string; course_of_study: string; country: 'US' | 'IN'; occupation: string }
+export type AppLanguage = 'en' | 'hi' | 'bn';
+interface User { id: string; email: string; full_name: string; course_of_study: string; country: 'US' | 'IN'; occupation: string; preferred_language?: AppLanguage }
 interface AuthContextValue { user: User | null; loading: boolean; signIn(email: string, password: string): Promise<void>; signUp(email: string, password: string, profile?: Partial<User>): Promise<void>; updateUser(user: User): void; signOut(): void }
 const AuthContext = createContext<AuthContextValue | null>(null);
 

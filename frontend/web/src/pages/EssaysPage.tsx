@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ClipboardCheck, Trash2, Loader2, FileText, Plus } from 'lucide-react';
 import { api, apiFetch } from '@/lib/api';
 import { insertRow, useApiQuery } from '@/lib/db';
-import { DEFAULT_ACADEMIC_RUBRIC, PRESET_RUBRICS } from '@/lib/rubricPresets';
+import { DEFAULT_ACADEMIC_RUBRIC, DEFAULT_EMAIL_RUBRIC, EMAIL_PRESET_RUBRICS, PRESET_RUBRICS } from '@/lib/rubricPresets';
 import { wordCount, formatDateTime } from '@/lib/utils';
 import type { RubricRow, CriterionScore, EssayEvaluationRow } from '@/lib/types';
 import Modal from '@/components/Modal';
@@ -29,10 +29,19 @@ export default function EssaysPage() {
     { column: 'created_at', ascending: false }
   );
 
-  const allRubrics = useMemo(
-    () => [DEFAULT_ACADEMIC_RUBRIC, ...PRESET_RUBRICS, ...(rubrics ?? [])],
-    [rubrics]
-  );
+  const [kind, setKind] = useState<'essay' | 'email'>('essay');
+
+  const allRubrics = useMemo(() => {
+    const base = kind === 'email'
+      ? [...EMAIL_PRESET_RUBRICS, ...(rubrics ?? [])]
+      : [DEFAULT_ACADEMIC_RUBRIC, ...PRESET_RUBRICS, ...(rubrics ?? [])];
+    const seen = new Set<string>();
+    return base.filter((r) => {
+      if (seen.has(r.id)) return false;
+      seen.add(r.id);
+      return true;
+    });
+  }, [kind, rubrics]);
 
   const [rubricId, setRubricId] = useState('');
   const [essayTitle, setEssayTitle] = useState('');
@@ -51,9 +60,9 @@ export default function EssaysPage() {
 
   const [deleteEval, setDeleteEval] = useState<EssayEvaluationRow | null>(null);
 
-  // default to the first preset once loaded
+  // default to the first preset once loaded or when switching essay/email mode
   useEffect(() => {
-    if (!rubricId && allRubrics.length > 0) setRubricId(allRubrics[0].id);
+    if (!allRubrics.some((r) => r.id === rubricId) && allRubrics.length > 0) setRubricId(allRubrics[0].id);
   }, [allRubrics, rubricId]);
 
   const selectedRubric = allRubrics.find((r) => r.id === rubricId);
@@ -68,10 +77,11 @@ export default function EssaysPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          kind,
           rubric_id: selectedRubric.id.startsWith('preset-') ? null : selectedRubric.id,
           rubric_name: selectedRubric.name,
           criteria: selectedRubric.criteria,
-          essay_title: essayTitle.trim() || 'Untitled essay',
+          essay_title: essayTitle.trim() || (kind === 'email' ? 'Untitled email' : 'Untitled essay'),
           essay_text: essayText,
         }),
       });
@@ -98,8 +108,8 @@ export default function EssaysPage() {
     if (!result || savingChecklist || checklistSaved) return;
     setSavingChecklist(true);
     const { error } = await insertRow('notes', {
-      title: `${essayTitle.trim() || 'Essay'} — writing checklist`,
-      subject: 'Essay feedback',
+      title: `${essayTitle.trim() || (kind === 'email' ? 'Email' : 'Essay')} — writing checklist`,
+      subject: kind === 'email' ? 'Email feedback' : 'Essay feedback',
       content: result.improvements.map((item, index) => `${index + 1}. ${item}`).join('\n') || result.feedback,
       pinned: false,
     });
@@ -153,20 +163,41 @@ export default function EssaysPage() {
       <div className="grid gap-6 lg:grid-cols-[1.2fr_1fr]">
         {/* Left: grading form */}
         <section className="rounded-2xl border border-ink-100 bg-white p-5 shadow-card md:p-6">
-          <h3 className="flex items-center gap-2 font-display text-lg font-semibold text-ink-900">
-            <ClipboardCheck className="h-5 w-5 text-amber-500" />
-            Grade a new essay
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="flex items-center gap-2 font-display text-lg font-semibold text-ink-900">
+              <ClipboardCheck className="h-5 w-5 text-amber-500" />
+              {kind === 'email' ? 'Evaluate an email' : 'Grade a new essay'}
+            </h3>
+            <div className="flex rounded-xl border border-ink-200 bg-ink-50 p-1">
+              {(['essay', 'email'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => {
+                    setKind(mode);
+                    setRubricId(mode === 'email' ? DEFAULT_EMAIL_RUBRIC.id : DEFAULT_ACADEMIC_RUBRIC.id);
+                    setResult(null);
+                    setPageError(null);
+                  }}
+                  className={`rounded-lg px-3 py-1 text-xs font-semibold capitalize transition ${
+                    kind === mode ? 'bg-brand-600 text-white shadow-sm' : 'text-ink-600 hover:text-ink-900'
+                  }`}
+                >
+                  {mode}
+                </button>
+              ))}
+            </div>
+          </div>
 
           <div className="mt-5 space-y-4">
             <div>
               <label className="label-base" htmlFor="rubric-select">Grading rubric</label>
-              <div className="flex gap-2">
+              <div className="flex flex-col gap-2 sm:flex-row">
                 <select
                   id="rubric-select"
                   value={rubricId}
                   onChange={(e) => setRubricId(e.target.value)}
-                  className="input-base flex-1"
+                  className="input-base min-w-0 flex-1"
                 >
                   {allRubrics.map((r) => (
                     <option key={r.id} value={r.id}>
@@ -176,7 +207,7 @@ export default function EssaysPage() {
                 </select>
                 <button
                   onClick={() => setModalOpen(true)}
-                  className="flex shrink-0 items-center gap-1.5 rounded-xl border border-ink-200 px-3 text-sm font-medium text-ink-700 transition hover:border-brand-400 hover:text-brand-700"
+                  className="flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-ink-200 px-3 py-2 text-sm font-medium text-ink-700 transition hover:border-brand-400 hover:text-brand-700"
                 >
                   <Plus className="h-4 w-4" /> Custom
                 </button>
@@ -193,19 +224,19 @@ export default function EssaysPage() {
             </div>
 
             <div>
-              <label className="label-base" htmlFor="essay-title">Essay title (optional)</label>
+              <label className="label-base" htmlFor="essay-title">{kind === 'email' ? 'Email subject (optional)' : 'Essay title (optional)'}</label>
               <input
                 id="essay-title"
                 value={essayTitle}
                 onChange={(e) => setEssayTitle(e.target.value)}
-                placeholder="e.g. Climate change argumentative essay"
+                placeholder={kind === 'email' ? 'e.g. Request for summer research internship' : 'e.g. Climate change argumentative essay'}
                 className="input-base"
               />
             </div>
 
             <div>
               <div className="flex items-center justify-between">
-                <label className="label-base" htmlFor="essay-text">Essay text</label>
+                <label className="label-base" htmlFor="essay-text">{kind === 'email' ? 'Email body' : 'Essay text'}</label>
                 <span className="text-xs text-ink-400">{wordCount(essayText)} words</span>
               </div>
               <textarea
@@ -213,7 +244,7 @@ export default function EssaysPage() {
                 value={essayText}
                 onChange={(e) => setEssayText(e.target.value)}
                 rows={10}
-                placeholder="Paste the essay here…"
+                placeholder={kind === 'email' ? 'Paste your email draft here…' : 'Paste the essay here…'}
                 className="input-base resize-y font-serif text-[15px] leading-relaxed"
               />
             </div>
@@ -228,7 +259,7 @@ export default function EssaysPage() {
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-amber-600 disabled:opacity-40 active:scale-[0.99]"
             >
               {grading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ClipboardCheck className="h-4 w-4" />}
-              {grading ? 'Evaluating against rubric…' : 'Grade essay'}
+              {grading ? 'Evaluating against rubric…' : kind === 'email' ? 'Evaluate email' : 'Grade essay'}
             </button>
           </div>
         </section>
@@ -246,8 +277,13 @@ export default function EssaysPage() {
                 <div key={ev.id} className="group rounded-2xl border border-ink-100 bg-white p-4 shadow-card transition hover:shadow-lift">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-ink-900">{ev.essay_title}</p>
-                      <p className="text-xs text-ink-500">
+                      <div className="flex items-center gap-2">
+                        <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${ev.kind === 'email' ? 'bg-violet-50 text-violet-700' : 'bg-amber-50 text-amber-700'}`}>
+                          {ev.kind === 'email' ? 'Email' : 'Essay'}
+                        </span>
+                        <p className="truncate text-sm font-semibold text-ink-900">{ev.essay_title}</p>
+                      </div>
+                      <p className="mt-0.5 text-xs text-ink-500">
                         {ev.rubric_name} · {ev.word_count} words · {formatDateTime(ev.created_at)}
                       </p>
                     </div>
@@ -267,7 +303,7 @@ export default function EssaysPage() {
                       </span>
                       <button
                         onClick={() => setDeleteEval(ev)}
-                        className="rounded-lg p-1.5 text-ink-300 opacity-0 transition hover:bg-red-50 hover:text-red-500 group-hover:opacity-100"
+                        className="rounded-lg p-1.5 text-ink-400 opacity-80 transition hover:bg-red-50 hover:text-red-500 md:opacity-0 md:group-hover:opacity-100"
                         aria-label="Delete evaluation"
                       >
                         <Trash2 className="h-4 w-4" />
@@ -369,11 +405,11 @@ function GradeResultCard({ result, onSaveChecklist, checklistSaved, savingCheckl
   return (
     <div className="space-y-4 animate-fade-up">
       <div className="rounded-2xl border border-ink-100 bg-white p-5 shadow-card md:p-6">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-display text-lg font-semibold text-ink-900">Evaluation result</h3>
           <span className="text-xs text-ink-400">{result.rubricName}</span>
         </div>
-        <div className="mt-4 flex items-center gap-4">
+        <div className="mt-4 flex flex-col items-start gap-4 sm:flex-row sm:items-center">
           <div
             className={`flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl font-display text-2xl font-bold ${
               result.overall >= 85

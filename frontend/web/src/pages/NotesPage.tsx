@@ -6,6 +6,7 @@ import { formatDateTime } from '@/lib/utils';
 import Modal from '@/components/Modal';
 import EmptyState from '@/components/EmptyState';
 import ConfirmDialog from '@/components/ConfirmDialog';
+import FormattedAnswer from '@/components/FormattedAnswer';
 
 export default function NotesPage() {
   const { data: notes, loading, refetch } = useApiQuery<NoteRow>('notes', '*', {
@@ -71,8 +72,8 @@ export default function NotesPage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-5 animate-fade-up">
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative flex-1 min-w-52">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="relative min-w-0 flex-1">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" />
           <input
             value={search}
@@ -83,7 +84,7 @@ export default function NotesPage() {
         </div>
         <button
           onClick={() => setModalOpen(true)}
-          className="flex items-center gap-2 rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700 active:scale-[0.98]"
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700 active:scale-[0.98] sm:w-auto"
         >
           <Plus className="h-4 w-4" /> New note
         </button>
@@ -139,7 +140,7 @@ export default function NotesPage() {
                     e.stopPropagation();
                     setDeleteTarget(note);
                   }}
-                  className="rounded-lg p-1.5 text-ink-300 opacity-0 transition hover:bg-red-50 hover:text-red-500 group-hover:opacity-100"
+                  className="rounded-lg p-1.5 text-ink-400 opacity-80 transition hover:bg-red-50 hover:text-red-500 md:opacity-0 md:group-hover:opacity-100"
                   aria-label="Delete note"
                 >
                   <Trash2 className="h-4 w-4" />
@@ -153,7 +154,7 @@ export default function NotesPage() {
       {/* New note modal */}
       <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="New note" wide>
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="label-base" htmlFor="note-title">Title</label>
               <input id="note-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Krebs cycle overview" className="input-base" autoFocus />
@@ -188,9 +189,9 @@ export default function NotesPage() {
               )}
               <span className="text-xs text-ink-400">{formatDateTime(viewing.updated_at)}</span>
             </div>
-            <p className="mt-4 whitespace-pre-wrap text-[15px] leading-relaxed text-ink-700">
-              {viewing.content || 'No content yet.'}
-            </p>
+            <div className="mt-4 text-[15px] leading-relaxed text-ink-700">
+              {viewing.content ? <FormattedAnswer text={viewing.content} /> : 'No content yet.'}
+            </div>
           </div>
         )}
       </Modal>

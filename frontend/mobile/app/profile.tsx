@@ -5,7 +5,8 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Notifications from 'expo-notifications';
 import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { apiFetch } from '@/lib/api';
-import { useAuth } from '@/lib/auth';
+import { type AppLanguage, useAuth } from '@/lib/auth';
+import { LANGUAGE_OPTIONS, useI18n } from '@/lib/i18n';
 import { ensureReminderPermission } from '@/lib/reminders';
 
 type PermissionKey = 'microphone' | 'camera' | 'notifications';
@@ -14,6 +15,7 @@ type PermissionItem = { key: PermissionKey; label: string; detail: string; grant
 export default function Profile() {
   const router = useRouter();
   const { user, updateUser, signOut } = useAuth();
+  const { language, setLanguage, t } = useI18n();
   const [name, setName] = useState(user?.full_name || '');
   const [course, setCourse] = useState(user?.course_of_study || '');
   const [country, setCountry] = useState<'US' | 'IN'>(user?.country || 'US');
@@ -38,27 +40,27 @@ export default function Profile() {
     setPermissions([
       {
         key: 'microphone',
-        label: 'Microphone',
-        detail: 'Required for AI Voice Tutor',
+        label: t('profile.permMic'),
+        detail: t('profile.permMicDetail'),
         granted: !!mic.granted,
         canAskAgain: mic.canAskAgain !== false,
       },
       {
         key: 'camera',
-        label: 'Camera',
-        detail: 'Required for Snap to Solve',
+        label: t('profile.permCam'),
+        detail: t('profile.permCamDetail'),
         granted: !!camera.granted,
         canAskAgain: camera.canAskAgain !== false,
       },
       {
         key: 'notifications',
-        label: 'Notifications',
-        detail: 'Required for class & task reminders',
+        label: t('profile.permNotif'),
+        detail: t('profile.permNotifDetail'),
         granted: !!notifications.granted,
         canAskAgain: notifications.canAskAgain !== false,
       },
     ]);
-  }, []);
+  }, [t]);
 
   useFocusEffect(useCallback(() => { void refreshPermissions(); }, [refreshPermissions]));
 
@@ -84,16 +86,35 @@ export default function Profile() {
     notify('Permissions updated');
   };
 
-  const save = async () => {
+  const save = async (nextLang: AppLanguage = language) => {
     try {
-      const r = await apiFetch('/api/auth/profile', { method: 'PATCH', body: JSON.stringify({ full_name: name, course_of_study: course, country, occupation }) });
+      const r = await apiFetch('/api/auth/profile', { method: 'PATCH', body: JSON.stringify({ full_name: name, course_of_study: course, country, occupation, preferred_language: nextLang }) });
       const d = await r.json();
       if (!r.ok) throw Error(d.detail);
       updateUser(d);
-      notify('Profile saved');
+      notify(t('profile.profileSaved'));
     } catch (e) {
       notify(e instanceof Error ? e.message : 'Could not save profile');
     }
+  };
+
+  const changeLanguage = async (nextLang: AppLanguage) => {
+    await setLanguage(nextLang);
+    try {
+      const r = await apiFetch('/api/auth/profile', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          full_name: user?.full_name ?? name,
+          course_of_study: user?.course_of_study ?? course,
+          country: user?.country ?? country,
+          occupation: user?.occupation ?? occupation,
+          preferred_language: nextLang,
+        }),
+      });
+      const d = await r.json();
+      if (r.ok) updateUser(d);
+    } catch { /* local preference is already saved */ }
+    notify(t('profile.languageSaved'));
   };
 
   const change = async () => {
@@ -125,15 +146,25 @@ export default function Profile() {
   return (
     <>
       <ScrollView style={s.page} contentContainerStyle={s.content}>
-        <Pressable onPress={() => router.back()}><Text style={s.back}>‹ YOUR STUDY SPACE</Text></Pressable>
-        <Text style={s.title}>Your profile</Text>
+        <Pressable onPress={() => router.back()}><Text style={s.back}>{t('common.backSpace')}</Text></Pressable>
+        <Text style={s.title}>{t('profile.title')}</Text>
         <Text style={s.email}>{user?.email}</Text>
 
         <View style={s.card}>
-          <Text style={s.heading}>App permissions</Text>
-          <Text style={s.helper}>
-            Android and iOS ask for permissions inside the app rather than during installation. Speaker playback and PDF/Word uploads work automatically without extra storage permission.
-          </Text>
+          <Text style={s.heading}>{t('profile.languageHeading')}</Text>
+          <Text style={s.helper}>{t('profile.languageHelper')}</Text>
+          <View style={s.row}>
+            {LANGUAGE_OPTIONS.map((opt) => (
+              <Pressable key={opt.code} accessibilityRole="button" onPress={() => void changeLanguage(opt.code)} style={[s.choice, language === opt.code && s.selected]}>
+                <Text style={language === opt.code ? s.selectedText : s.choiceText}>{opt.nativeLabel}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+
+        <View style={s.card}>
+          <Text style={s.heading}>{t('profile.permissionsHeading')}</Text>
+          <Text style={s.helper}>{t('profile.permissionsHelper')}</Text>
           {permissions.map((item) => (
             <View key={item.key} style={s.permRow}>
               <View style={s.permInfo}>
@@ -141,26 +172,26 @@ export default function Profile() {
                 <Text style={s.permDetail}>{item.detail}</Text>
               </View>
               {item.granted ? (
-                <View style={s.badgeGranted}><Text style={s.badgeGrantedText}>Allowed</Text></View>
+                <View style={s.badgeGranted}><Text style={s.badgeGrantedText}>{t('common.allowed')}</Text></View>
               ) : (
                 <Pressable accessibilityRole="button" onPress={() => void requestOne(item)} style={s.permButton}>
-                  <Text style={s.permButtonText}>{item.canAskAgain ? 'Allow' : 'Settings'}</Text>
+                  <Text style={s.permButtonText}>{item.canAskAgain ? t('common.allow') : t('common.settings')}</Text>
                 </Pressable>
               )}
             </View>
           ))}
           {missingCount > 0 && (
             <Pressable accessibilityRole="button" style={s.button} onPress={() => void requestAll()}>
-              <Text style={s.buttonText}>Allow missing permissions ({missingCount})</Text>
+              <Text style={s.buttonText}>{t('profile.allowMissing')} ({missingCount})</Text>
             </Pressable>
           )}
         </View>
 
         <View style={s.card}>
-          <Text style={s.heading}>Student details</Text>
-          <TextInput style={s.input} placeholder="Name" value={name} onChangeText={setName} />
-          <TextInput style={s.input} placeholder="Course / major" value={course} onChangeText={setCourse} />
-          <Text style={s.label}>COUNTRY GPA SCALE</Text>
+          <Text style={s.heading}>{t('profile.detailsHeading')}</Text>
+          <TextInput style={s.input} placeholder={t('auth.name')} value={name} onChangeText={setName} />
+          <TextInput style={s.input} placeholder={t('auth.course')} value={course} onChangeText={setCourse} />
+          <Text style={s.label}>{t('profile.gpaLabel')}</Text>
           <View style={s.row}>
             {(['US', 'IN'] as const).map((c) => (
               <Pressable key={c} onPress={() => setCountry(c)} style={[s.choice, country === c && s.selected]}>
@@ -168,21 +199,21 @@ export default function Profile() {
               </Pressable>
             ))}
           </View>
-          <TextInput style={s.input} placeholder="Occupation" value={occupation} onChangeText={setOccupation} />
-          <Pressable style={s.button} onPress={() => void save()}><Text style={s.buttonText}>Save profile</Text></Pressable>
+          <TextInput style={s.input} placeholder={t('auth.occupation')} value={occupation} onChangeText={setOccupation} />
+          <Pressable style={s.button} onPress={() => void save()}><Text style={s.buttonText}>{t('profile.saveProfile')}</Text></Pressable>
         </View>
 
         <View style={s.card}>
-          <Text style={s.heading}>Change password</Text>
-          <TextInput style={s.input} placeholder="Current password" secureTextEntry value={current} onChangeText={setCurrent} />
-          <TextInput style={s.input} placeholder="New password (8+ characters)" secureTextEntry value={next} onChangeText={setNext} />
+          <Text style={s.heading}>{t('profile.passwordHeading')}</Text>
+          <TextInput style={s.input} placeholder={t('profile.currentPassword')} secureTextEntry value={current} onChangeText={setCurrent} />
+          <TextInput style={s.input} placeholder={t('profile.newPassword')} secureTextEntry value={next} onChangeText={setNext} />
           <Pressable style={[s.button, (!current || next.length < 8) && s.disabled]} disabled={!current || next.length < 8} onPress={() => void change()}>
-            <Text style={s.buttonText}>Update password</Text>
+            <Text style={s.buttonText}>{t('profile.updatePassword')}</Text>
           </Pressable>
         </View>
 
-        <Pressable accessibilityRole="button" accessibilityLabel="Sign out" disabled={signingOut} style={[s.signOutButton, signingOut && s.disabled]} onPress={() => void handleSignOut()}>
-          <Text style={s.signOutText}>{signingOut ? 'Signing out…' : 'Sign out'}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={t('common.signOut')} disabled={signingOut} style={[s.signOutButton, signingOut && s.disabled]} onPress={() => void handleSignOut()}>
+          <Text style={s.signOutText}>{signingOut ? t('common.signingOut') : t('common.signOut')}</Text>
         </Pressable>
       </ScrollView>
 

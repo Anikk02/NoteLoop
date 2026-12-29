@@ -42,3 +42,27 @@ export const DEFAULT_ACADEMIC_RUBRIC = presetRubric(
   'Standard Academic · 100 points',
   STANDARD_ACADEMIC_CRITERIA
 );
+
+export const PROFESSIONAL_EMAIL_CRITERIA: RubricCriterion[] = [
+  { name: 'Subject & Purpose', maxScore: 20 },
+  { name: 'Clarity & Structure', maxScore: 25 },
+  { name: 'Tone & Professionalism', maxScore: 20 },
+  { name: 'Action & Next Steps', maxScore: 20 },
+  { name: 'Grammar & Conciseness', maxScore: 15 },
+];
+
+export const DEFAULT_EMAIL_RUBRIC = presetRubric(
+  'preset-email-100',
+  'Professional Email · 100 points',
+  PROFESSIONAL_EMAIL_CRITERIA
+);
+
+export const EMAIL_PRESET_RUBRICS: RubricRow[] = [
+  DEFAULT_EMAIL_RUBRIC,
+  presetRubric('preset-email-academic', 'Professor / Academic Outreach', [
+    { name: 'Respectful Greeting & Context', maxScore: 25 },
+    { name: 'Clear Request', maxScore: 30 },
+    { name: 'Conciseness', maxScore: 25 },
+    { name: 'Grammar & Sign-off', maxScore: 20 },
+  ]),
+];

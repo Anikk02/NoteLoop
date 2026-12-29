@@ -39,7 +39,7 @@ interface Stats {
 
 const QUICK_ACTIONS = [
   { to: '/app/documents', label: 'Chat with a document', icon: MessageSquareText, tint: 'bg-sky-50 text-sky-600' },
-  { to: '/app/essays', label: 'Grade an essay', icon: ClipboardCheck, tint: 'bg-amber-50 text-amber-600' },
+  { to: '/app/essays', label: 'Grade essay or email', icon: ClipboardCheck, tint: 'bg-amber-50 text-amber-600' },
   { to: '/app/planner', label: 'Add a task', icon: ListTodo, tint: 'bg-brand-50 text-brand-600' },
   { to: '/app/timetable', label: 'View timetable', icon: CalendarDays, tint: 'bg-violet-50 text-violet-600' },
   { to: '/app/notes', label: 'Write a note', icon: NotebookPen, tint: 'bg-rose-50 text-rose-600' },
@@ -127,7 +127,7 @@ export default function DashboardPage() {
       {/* Quick actions */}
       <section>
         <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-ink-500">Quick actions</h3>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {QUICK_ACTIONS.map(({ to, label, icon: Icon, tint }) => (
             <Link
               key={to + label}

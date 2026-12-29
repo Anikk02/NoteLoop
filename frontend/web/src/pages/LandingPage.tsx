@@ -82,11 +82,11 @@ export default function LandingPage() {
       {/* Hero */}
       <section className="relative overflow-hidden">
         <div className="absolute inset-0 bg-gradient-to-b from-brand-50/60 to-white" />
-        <div className="relative mx-auto max-w-6xl px-4 py-20 text-center md:px-6 md:py-28">
+        <div className="relative mx-auto max-w-6xl px-4 py-12 text-center sm:py-16 md:px-6 md:py-28">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-brand-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-brand-700 shadow-sm animate-fade-in">
             <Sparkles className="h-3.5 w-3.5" /> AI-powered study companion
           </span>
-          <h1 className="mx-auto mt-6 max-w-3xl font-display text-4xl font-bold leading-tight text-ink-900 animate-fade-up md:text-6xl">
+          <h1 className="mx-auto mt-5 max-w-3xl font-display text-3xl font-bold leading-tight text-ink-900 animate-fade-up sm:text-4xl md:mt-6 md:text-6xl">
             Unlocking knowledge and empowering students with AI
           </h1>
           <p className="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-ink-500 animate-fade-up md:text-lg">
@@ -154,14 +154,14 @@ export default function LandingPage() {
       </section>
 
       {/* CTA */}
-      <section className="mx-auto max-w-4xl px-4 py-20 text-center md:px-6">
-        <h2 className="font-display text-3xl font-bold text-ink-900">Ready to study smarter?</h2>
-        <p className="mx-auto mt-3 max-w-lg text-ink-500">
+      <section className="mx-auto max-w-4xl px-4 py-14 text-center md:px-6 md:py-20">
+        <h2 className="font-display text-2xl font-bold text-ink-900 sm:text-3xl">Ready to study smarter?</h2>
+        <p className="mx-auto mt-3 max-w-lg text-sm text-ink-500 sm:text-base">
           No sign-up needed — open the app and start with your first document.
         </p>
         <Link
           to="/app"
-          className="mt-8 inline-flex items-center gap-2 rounded-xl bg-brand-600 px-8 py-3.5 text-sm font-semibold text-white shadow-lift transition hover:bg-brand-700"
+          className="mt-7 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-600 px-8 py-3.5 text-sm font-semibold text-white shadow-lift transition hover:bg-brand-700 sm:w-auto"
         >
           Open NoteLoop <ArrowRight className="h-4 w-4" />
         </Link>

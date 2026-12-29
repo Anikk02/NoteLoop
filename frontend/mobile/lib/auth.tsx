@@ -3,7 +3,8 @@ import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:8000';
 const TOKEN_KEY = 'scholarchat_access_token';
-export interface User { id: string; email: string; full_name: string; course_of_study: string; country: 'US' | 'IN'; occupation: string }
+export type AppLanguage = 'en' | 'hi' | 'bn';
+export interface User { id: string; email: string; full_name: string; course_of_study: string; country: 'US' | 'IN'; occupation: string; preferred_language?: AppLanguage }
 interface AuthState { user: User | null; loading: boolean; signIn(email: string, password: string): Promise<void>; signUp(email: string, password: string, profile?: Partial<User>): Promise<void>; updateUser(user: User): void; signOut(): Promise<void> }
 const Context = createContext<AuthState | null>(null);
 

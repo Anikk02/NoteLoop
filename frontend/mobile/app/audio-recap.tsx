@@ -4,6 +4,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Speech from 'expo-speech';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { apiFetch } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 import FormattedAnswer from '@/components/FormattedAnswer';
 
 type Source = { id: string; title: string; type: 'document' | 'note' };
@@ -17,6 +18,7 @@ async function postJson(path: string, body: unknown) {
 
 export default function AudioRecap() {
   const router = useRouter();
+  const { speechLocale, t } = useI18n();
   const [sources, setSources] = useState<Source[]>([]);
   const [source, setSource] = useState<Source | null>(null);
   const [recapTitle, setRecapTitle] = useState('');
@@ -141,6 +143,7 @@ export default function AudioRecap() {
     await Speech.stop();
     setSpeaking(true);
     Speech.speak(summary, {
+      language: speechLocale,
       rate: 1.0,
       pitch: 1.0,
       onDone: () => setSpeaking(false),
@@ -152,26 +155,26 @@ export default function AudioRecap() {
   return (
     <ScrollView style={styles.page} contentContainerStyle={styles.content}>
       <Pressable onPress={() => router.canGoBack() ? router.back() : router.replace('/home')} accessibilityRole="button" style={styles.back}>
-        <Text style={styles.backText}>‹  YOUR STUDY SPACE</Text>
+        <Text style={styles.backText}>{t('common.backSpace')}</Text>
       </Pressable>
-      <Text style={styles.eyebrow}>LISTEN & REVIEW</Text>
-      <Text style={styles.title}>Audio Recap</Text>
-      <Text style={styles.subtitle}>Turn a document, note, or whiteboard photo into a short spoken summary at normal speed.</Text>
+      <Text style={styles.eyebrow}>{t('recap.eyebrow')}</Text>
+      <Text style={styles.title}>{t('recap.title')}</Text>
+      <Text style={styles.subtitle}>{t('recap.subtitle')}</Text>
 
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>Scan a photo</Text>
-        <Text style={styles.helper}>Capture a whiteboard, slide, or page of notes to generate a spoken recap and save it to Notes.</Text>
+        <Text style={styles.cardTitle}>{t('recap.scanTitle')}</Text>
+        <Text style={styles.helper}>{t('recap.scanBody')}</Text>
         <View style={styles.actions}>
           <Pressable accessibilityRole="button" disabled={busy} onPress={() => void takePhoto()} style={[styles.primaryButton, busy && styles.disabled]}>
-            <Text style={styles.primaryText}>{busy ? 'Reading photo…' : '▧  Take a photo'}</Text>
+            <Text style={styles.primaryText}>{busy ? t('common.readingPhoto') : t('common.takePhoto')}</Text>
           </Pressable>
           <Pressable accessibilityRole="button" disabled={busy} onPress={() => void pickPhoto()} style={[styles.secondaryButton, busy && styles.disabled]}>
-            <Text style={styles.secondaryText}>Choose from gallery</Text>
+            <Text style={styles.secondaryText}>{t('common.chooseGallery')}</Text>
           </Pressable>
         </View>
       </View>
 
-      <Text style={styles.label}>OR PICK A STUDY SOURCE</Text>
+      <Text style={styles.label}>{t('recap.orSource')}</Text>
       {loading && <ActivityIndicator color="#0f766e" style={styles.loader} />}
       {!loading && !sources.length && (
         <View style={styles.card}>
@@ -194,10 +197,10 @@ export default function AudioRecap() {
           </ScrollView>
 
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>From selected source</Text>
-            <Text style={styles.helper}>Creates a clear 1–2 minute spoken recap from the selected document or note.</Text>
+            <Text style={styles.cardTitle}>{t('recap.fromSource')}</Text>
+            <Text style={styles.helper}>{t('recap.subtitle')}</Text>
             <Pressable accessibilityRole="button" disabled={busy || !source} onPress={() => void makeSummary()} style={[styles.primaryButton, (busy || !source) && styles.disabled]}>
-              <Text style={styles.primaryText}>{busy ? 'Preparing recap…' : '♪  Make audio recap'}</Text>
+              <Text style={styles.primaryText}>{busy ? t('recap.makingBtn') : t('recap.makeBtn')}</Text>
             </Pressable>
           </View>
         </>
@@ -210,12 +213,12 @@ export default function AudioRecap() {
           <View style={styles.recapHeader}>
             <Text numberOfLines={2} style={[styles.cardTitle, { flex: 1 }]}>{recapTitle || 'Your recap'}</Text>
             <Pressable accessibilityRole="button" onPress={() => void toggleSpeech()} style={speaking ? styles.stopButton : styles.playButton}>
-              <Text style={speaking ? styles.stopText : styles.playText}>{speaking ? '■  Stop' : '▶  Play'}</Text>
+              <Text style={speaking ? styles.stopText : styles.playText}>{speaking ? t('recap.stop') : t('recap.play')}</Text>
             </Pressable>
           </View>
           <FormattedAnswer text={summary} style={styles.summary} />
           <Pressable accessibilityRole="button" disabled={saved} onPress={() => void saveToNotes()} style={[styles.secondaryButton, saved && styles.savedButton]}>
-            <Text style={[styles.secondaryText, saved && styles.savedText]}>{saved ? '✓  Saved to Notes' : 'Save recap to Notes'}</Text>
+            <Text style={[styles.secondaryText, saved && styles.savedText]}>{saved ? t('common.savedToNotes') : t('recap.saveBtn')}</Text>
           </Pressable>
         </View>
       )}

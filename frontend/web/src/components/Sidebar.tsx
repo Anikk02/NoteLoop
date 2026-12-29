@@ -25,7 +25,7 @@ interface Props {
 const NAV = [
   { to: '/app', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/app/documents', label: 'Study Chat', icon: MessageSquareText },
-  { to: '/app/essays', label: 'Essay Grading', icon: ClipboardCheck },
+  { to: '/app/essays', label: 'Essay & Email Grader', icon: ClipboardCheck },
   { to: '/app/planner', label: 'Planner', icon: ListTodo },
   { to: '/app/timetable', label: 'Timetable', icon: CalendarDays },
   { to: '/app/notes', label: 'Notes', icon: NotebookPen },
