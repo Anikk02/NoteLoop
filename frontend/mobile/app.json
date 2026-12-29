@@ -51,7 +51,16 @@
           "defaultChannel": "study-reminders-v2"
         }
       ],
-      "./plugins/with-android-build-archs"
+      "./plugins/with-android-build-archs",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/adaptive-icon.png",
+          "imageWidth": 160,
+          "resizeMode": "contain",
+          "backgroundColor": "#0f766e"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

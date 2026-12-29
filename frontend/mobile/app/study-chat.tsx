@@ -2,9 +2,27 @@ import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, uploadStudyFile } from '@/lib/api';
 
 type DocumentRow = { id: string; title: string; filename: string; size: number };
+
+const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+function resolveUploadFile(name?: string, mimeType?: string) {
+  const cleanName = (name || 'document').trim() || 'document';
+  const normalizedMime = (mimeType || '').toLowerCase();
+  if (/\.(pdf|docx)$/i.test(cleanName)) return { filename: cleanName, mimeType: normalizedMime || (cleanName.toLowerCase().endsWith('.docx') ? DOCX_MIME : 'application/pdf') };
+  if (/\.doc$/i.test(cleanName) || normalizedMime === 'application/msword') {
+    throw new Error('Legacy .doc files are not supported. Save the file as .docx or .pdf and try again.');
+  }
+  if (normalizedMime === 'application/pdf' || normalizedMime === 'application/x-pdf') {
+    return { filename: `${cleanName}.pdf`, mimeType: 'application/pdf' };
+  }
+  if (normalizedMime === DOCX_MIME) {
+    return { filename: `${cleanName}.docx`, mimeType: DOCX_MIME };
+  }
+  throw new Error('Choose a PDF or Word .docx file.');
+}
 
 export default function StudyChat() {
   const router = useRouter();
@@ -20,24 +38,22 @@ export default function StudyChat() {
   }, []);
   useEffect(() => { void load(); }, [load]);
 
-  const uploadPdf = async () => {
-    const result = await DocumentPicker.getDocumentAsync({ type: 'application/pdf', copyToCacheDirectory: true, multiple: false });
-    if (result.canceled) return;
-    const file = result.assets[0];
-    if (file.size && file.size > 25 * 1024 * 1024) {
-      setError('PDF files must be 25 MB or smaller.');
-      return;
-    }
-
-    setUploading(true);
-    setError('');
+  const uploadFile = async () => {
     try {
-      const body = new FormData();
-      body.append('file', { uri: file.uri, name: file.name, type: file.mimeType || 'application/pdf' } as unknown as Blob);
-      await apiFetch('/api/documents/upload', { method: 'POST', body });
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['application/pdf', 'application/x-pdf', DOCX_MIME],
+        copyToCacheDirectory: true, multiple: false,
+      });
+      if (result.canceled) return;
+      const file = result.assets[0];
+      const { filename, mimeType } = resolveUploadFile(file.name, file.mimeType);
+      if (file.size && file.size > 25 * 1024 * 1024) throw new Error('Files must be 25 MB or smaller.');
+      setUploading(true);
+      setError('');
+      await uploadStudyFile(file.uri, filename, mimeType);
       await load();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not upload this PDF.');
+      setError(reason instanceof Error ? reason.message : 'Could not upload this document.');
     } finally {
       setUploading(false);
     }
@@ -47,11 +63,11 @@ export default function StudyChat() {
     <Pressable onPress={() => router.canGoBack() ? router.back() : router.replace('/home')} accessibilityRole="button" style={styles.backButton}><Text style={styles.back}>‹</Text><Text style={styles.backLabel}>YOUR STUDY SPACE</Text></Pressable>
     <View style={styles.titleRow}><View style={styles.titleMark}><Text style={styles.titleMarkText}>✦</Text></View><View style={{ flex: 1 }}><Text style={styles.title}>Study Chat</Text><Text style={styles.subtitle}>Your documents, ready to explore.</Text></View></View>
     <View style={styles.intro}><Text style={styles.introTitle}>Learn your way</Text><Text style={styles.introBody}>Chat by text for focused answers, or switch to voice when you want to talk it through.</Text></View>
-    <Pressable accessibilityRole="button" accessibilityLabel="Upload a PDF" disabled={uploading} onPress={() => void uploadPdf()} style={({ pressed }) => [styles.uploadButton, (pressed || uploading) && styles.pressed]}><Text style={styles.uploadIcon}>{uploading ? '…' : '↑'}</Text><Text style={styles.uploadLabel}>{uploading ? 'Uploading PDF…' : 'Upload PDF'}</Text></Pressable>
+    <Pressable accessibilityRole="button" accessibilityLabel="Upload a document" disabled={uploading} onPress={() => void uploadFile()} style={({ pressed }) => [styles.uploadButton, (pressed || uploading) && styles.pressed]}><Text style={styles.uploadIcon}>{uploading ? '…' : '↑'}</Text><Text style={styles.uploadLabel}>{uploading ? 'Uploading document…' : 'Upload PDF or Word document'}</Text></Pressable>
     <View style={styles.sectionRow}><Text style={styles.sectionTitle}>Your documents</Text><Text style={styles.count}>{documents.length}</Text></View>
     {loading && <ActivityIndicator color="#0f766e" style={styles.loader} />}
     {!!error && <Text style={styles.error}>{error}</Text>}
-    {!loading && !documents.length && !error && <View style={styles.empty}><View style={styles.emptyMark}><Text style={styles.emptyMarkText}>▤</Text></View><Text style={styles.emptyTitle}>No study documents yet</Text><Text style={styles.emptyBody}>Upload a text-based PDF to start chatting about it.</Text><Pressable onPress={() => void load()} style={styles.button}><Text style={styles.buttonText}>Refresh documents</Text></Pressable></View>}
+    {!loading && !documents.length && !error && <View style={styles.empty}><View style={styles.emptyMark}><Text style={styles.emptyMarkText}>▤</Text></View><Text style={styles.emptyTitle}>No study documents yet</Text><Text style={styles.emptyBody}>Upload a text-based PDF or Word (.docx) document to start chatting about it.</Text><Pressable onPress={() => void load()} style={styles.button}><Text style={styles.buttonText}>Refresh documents</Text></Pressable></View>}
     {documents.map((document) => <View key={document.id} style={styles.card}>
       <View style={styles.documentTop}><View style={styles.docIcon}><Text style={styles.docIconText}>▤</Text></View><View style={{ flex: 1 }}><Text numberOfLines={2} style={styles.docTitle}>{document.title}</Text><Text style={styles.meta}>{document.filename} · {(document.size / 1024).toFixed(0)} KB</Text></View></View>
       <View style={styles.actions}><Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/chat/[id]', params: { id: document.id } })} style={({ pressed }) => [styles.textButton, pressed && styles.pressed]}><Text style={styles.textButtonLabel}>Text chat</Text></Pressable><Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/tutor/[id]', params: { id: document.id } })} style={({ pressed }) => [styles.voiceButton, pressed && styles.pressed]}><Text style={styles.voiceButtonIcon}>◉</Text><Text style={styles.voiceButtonLabel}>Voice tutor</Text></Pressable></View>

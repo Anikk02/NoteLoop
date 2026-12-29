@@ -43,6 +43,7 @@ export default function Practice() {
   const deadline = useRef(0);
   const startedAt = useRef('');
   const [summary, setSummary] = useState('');
+  const [speaking, setSpeaking] = useState(false);
   const [syllabus, setSyllabus] = useState<Extracted | null>(null);
   const [imageAnswer, setImageAnswer] = useState('');
   const [imageSaved, setImageSaved] = useState(false);
@@ -62,7 +63,25 @@ export default function Practice() {
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not load study tools.'); }
     finally { setLoading(false); }
   }, []);
-  useFocusEffect(useCallback(() => { void load(); }, [load]));
+  useFocusEffect(useCallback(() => { void load(); return () => { void Speech.stop(); setSpeaking(false); }; }, [load]));
+
+  const toggleRecapSpeech = async () => {
+    if (speaking) {
+      await Speech.stop();
+      setSpeaking(false);
+      return;
+    }
+    if (!summary.trim()) return;
+    await Speech.stop();
+    setSpeaking(true);
+    Speech.speak(summary, {
+      rate: 0.8,
+      pitch: 1.0,
+      onDone: () => setSpeaking(false),
+      onStopped: () => setSpeaking(false),
+      onError: () => setSpeaking(false),
+    });
+  };
 
   useEffect(() => {
     if (!running) return;
@@ -72,7 +91,7 @@ export default function Practice() {
   useEffect(() => {
     if (!running || remaining !== 0) return;
     setRunning(false);
-    void postJson('/api/study/sessions', { task_id: sessionType === 'focus' ? taskId || null : null, duration_seconds: minutes * 60, session_type: sessionType, started_at: startedAt.current, completed_at: new Date().toISOString() }).then(async () => { Speech.speak(sessionType === 'focus' ? 'Focus session complete. Take a short break.' : 'Break complete. Ready for another focus session?'); const response = await apiFetch('/api/focus_sessions?order_by=completed_at%3Adesc'); setFocusSessions(await response.json()); }).catch((reason) => setError(reason.message));
+    void postJson('/api/study/sessions', { task_id: sessionType === 'focus' ? taskId || null : null, duration_seconds: minutes * 60, session_type: sessionType, started_at: startedAt.current, completed_at: new Date().toISOString() }).then(async () => { await Speech.stop(); Speech.speak(sessionType === 'focus' ? 'Focus session complete. Take a short break.' : 'Break complete. Ready for another focus session?', { rate: 0.8, pitch: 1.0 }); const response = await apiFetch('/api/focus_sessions?order_by=completed_at%3Adesc'); setFocusSessions(await response.json()); }).catch((reason) => setError(reason.message));
   }, [minutes, remaining, running, sessionType, taskId]);
 
   const generateCards = async () => { if (!source) return; setBusy(true); setError(''); try { setCards(await postJson('/api/study/flashcards', { source_type: source.type, source_id: source.id, count: 12 })); setCardIndex(0); setFlipped(false); } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not create flashcards.'); } finally { setBusy(false); } };
@@ -107,7 +126,7 @@ export default function Practice() {
     {!loading && tab === 'quiz' && <View style={styles.panel}><Text style={styles.panelEyebrow}>RETRIEVAL PRACTICE</Text><Text style={styles.panelTitle}>Practice quiz</Text>{button(busy ? 'Creating quiz…' : '▶  Create a 10-question quiz', () => void generateQuiz(), true, busy || !source)}{quiz && (quizIndex >= quiz.questions.length ? <View style={styles.quizDone}><Text style={styles.panelTitle}>Quiz complete</Text><Text style={styles.helper}>You got {score} of {quiz.questions.length} correct.</Text>{button('Try another quiz', () => void generateQuiz())}</View> : <><Text style={styles.progress}>{quizIndex + 1} of {quiz.questions.length} · {quiz.title}</Text><Text style={styles.question}>{quiz.questions[quizIndex].question}</Text>{quiz.questions[quizIndex].options?.length ? quiz.questions[quizIndex].options?.map((option) => <Pressable key={option} disabled={answered} onPress={() => setChoice(option)} style={[styles.option, choice === option && styles.optionSelected, answered && option === quiz.questions[quizIndex].answer && styles.optionCorrect]}><Text style={styles.optionText}>{option}</Text></Pressable>) : <TextInput value={choice} editable={!answered} onChangeText={setChoice} placeholder="Type your answer" placeholderTextColor="#9aa7a1" style={styles.input} />}{answered && <View style={styles.explanation}><Text style={styles.answer}>Answer: {quiz.questions[quizIndex].answer}</Text><Text style={styles.explanationText}>{quiz.questions[quizIndex].explanation}</Text></View>}{button(answered ? (quizIndex + 1 === quiz.questions.length ? 'See score' : 'Next question') : 'Check answer', () => { if (answered) { setQuizIndex((value) => value + 1); setChoice(''); setAnswered(false); } else checkAnswer(); }, true, !choice.trim())}</>)}</View>}
     {!loading && tab === 'focus' && <View style={styles.panel}><Text style={styles.panelEyebrow}>TASK-LINKED POMODORO</Text><Text style={styles.panelTitle}>Focus timer</Text><View style={styles.timerActions}>{(['focus', 'break'] as const).map((kind) => button(kind === 'focus' ? 'Focus · 25 min' : 'Break · 5 min', () => { setSessionType(kind); const next = kind === 'focus' ? 25 : 5; setMinutes(next); setRemaining(next * 60); startedAt.current = ''; }, sessionType === kind, running, kind))}</View><Text style={styles.label}>PLANNER TASK</Text><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.sourceList}><Pressable disabled={sessionType === 'break'} onPress={() => setTaskId('')} style={[styles.sourceChip, !taskId && styles.sourceSelected]}><Text style={[styles.sourceText, !taskId && styles.sourceTextSelected]}>General study</Text></Pressable>{tasks.map((task) => <Pressable key={task.id} disabled={sessionType === 'break'} onPress={() => setTaskId(task.id)} style={[styles.sourceChip, taskId === task.id && styles.sourceSelected]}><Text style={[styles.sourceText, taskId === task.id && styles.sourceTextSelected]}>{task.title}</Text></Pressable>)}</ScrollView><View style={styles.timer}><Text style={styles.timerDigits}>{String(Math.floor(remaining / 60)).padStart(2, '0')}:{String(remaining % 60).padStart(2, '0')}</Text><Text style={styles.timerLabel}>{sessionType === 'focus' ? 'FOCUS TIME' : 'BREAK TIME'}</Text></View><View style={styles.durationRow}><Text style={styles.label}>MINUTES</Text><TextInput editable={!running} keyboardType="number-pad" value={String(minutes)} onChangeText={(value) => { const next = Math.max(1, Math.min(120, Number(value) || 1)); setMinutes(next); setRemaining(next * 60); }} style={styles.minuteInput} /></View><View style={styles.timerActions}>{button(running ? 'Ⅱ  Pause' : remaining > 0 && remaining < minutes * 60 ? '▶  Resume' : `▶  Start ${sessionType}`, () => running ? pauseTimer() : startTimer(), true)}{button('↺  Reset', () => { setRunning(false); setRemaining(minutes * 60); startedAt.current = ''; })}</View><Text style={styles.helper}>Completed focus sessions are saved against the selected Planner task.</Text>{taskId && <Text style={styles.focusLogged}>{Math.round(focusSessions.filter((item) => item.task_id === taskId && item.session_type === 'focus').reduce((sum, item) => sum + item.duration_seconds, 0) / 60)} minutes logged to this task</Text>}</View>}
     {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
-    <View style={styles.extraPanel}><Text style={styles.panelTitle}>Audio recap</Text><Text style={styles.helper}>Make a short spoken summary from your selected source.</Text>{button(busy ? 'Preparing recap…' : '♪  Make audio recap', () => void makeSummary(), false, busy || !source)}{!!summary && <><Text style={styles.summary}>{summary}</Text>{button('▶  Play recap', () => Speech.speak(summary))}</>}</View>
+    <View style={styles.extraPanel}><Text style={styles.panelTitle}>Audio recap</Text><Text style={styles.helper}>Make a short spoken summary from your selected source.</Text>{button(busy ? 'Preparing recap…' : '♪  Make audio recap', () => void makeSummary(), false, busy || !source)}{!!summary && <><Text style={styles.summary}>{summary}</Text>{button(speaking ? '■  Stop recap' : '▶  Play recap', () => void toggleRecapSpeech())}</>}</View>
     <View style={styles.extraPanel}><Text style={styles.panelTitle}>Syllabus to plan</Text><Text style={styles.helper}>Extract class times and deadlines, review them, then add to Planner and Timetable.</Text>{button(busy ? 'Reading syllabus…' : 'Extract syllabus dates', () => void parseSyllabus(), false, busy || source?.type !== 'document')}{syllabus && <><Text style={styles.summary}>{syllabus.tasks?.length ?? 0} tasks · {syllabus.classes?.length ?? 0} classes found</Text>{syllabus.tasks?.map((item, index) => <Text key={`task-${index}`} style={styles.summary}>• {item.title}{item.due_date ? ` · due ${item.due_date}` : ' · no date found'}</Text>)}{syllabus.classes?.map((item, index) => <Text key={`class-${index}`} style={styles.summary}>• {item.title} · {item.day} {item.start_time}–{item.end_time}</Text>)}{button('Add to Planner & Timetable', () => void importSyllabus(), true, busy)}</>}</View>
     <View style={styles.extraPanel}><Text style={styles.panelTitle}>Snap to solve</Text><Text style={styles.helper}>Photograph a handwritten problem, textbook diagram, or board notes.</Text>{button(busy ? 'Reading image…' : '▧  Take a photo', () => void takePhoto(), false, busy)}{!!imageAnswer && <><Text style={styles.summary}>{imageAnswer}</Text>{button(imageSaved ? 'Saved to Notes' : 'Save solution to Notes', () => void saveImageAnswer(), false, imageSaved)}</>}</View>
   </ScrollView></View>;

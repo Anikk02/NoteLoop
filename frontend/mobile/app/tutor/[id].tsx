@@ -81,6 +81,29 @@ async function playPcmResponse(chunks: Uint8Array[], sampleRate: number, registe
   }
 }
 
+function redactSecretText(text: string) {
+  return text
+    .replace(/AIza[\w-]+/g, '[redacted]')
+    .replace(/auth_tokens\/[\w-]+/g, '[redacted]')
+    .replace(/access_token=[^&\s]+/g, 'access_token=[redacted]');
+}
+
+function decodeUtf8(bytes: Uint8Array) {
+  if (typeof TextDecoder !== 'undefined') return new TextDecoder('utf-8').decode(bytes);
+  let binary = '';
+  for (let index = 0; index < bytes.length; index += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(index, Math.min(index + 0x8000, bytes.length)));
+  }
+  return decodeURIComponent(escape(binary));
+}
+
+function parseSocketPayload(data: unknown): Record<string, any> | null {
+  if (typeof data === 'string') return JSON.parse(data) as Record<string, any>;
+  if (data instanceof ArrayBuffer) return JSON.parse(decodeUtf8(new Uint8Array(data))) as Record<string, any>;
+  if (ArrayBuffer.isView(data)) return JSON.parse(decodeUtf8(new Uint8Array(data.buffer, data.byteOffset, data.byteLength))) as Record<string, any>;
+  return null;
+}
+
 export default function LiveTutor() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
@@ -94,11 +117,16 @@ export default function LiveTutor() {
   const outputStartedRef = useRef(false);
   const transcriptRef = useRef('');
   const activeRef = useRef(false);
+  const setupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const statusRef = useRef<'idle' | 'connecting' | 'listening' | 'speaking' | 'error'>('idle');
   const [status, setStatus] = useState<'idle' | 'connecting' | 'listening' | 'speaking' | 'error'>('idle');
+  const [connectHint, setConnectHint] = useState('Getting your microphone and PDF ready');
   const [messages, setMessages] = useState<Line[]>([]);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState('');
   const pulse = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => { statusRef.current = status; }, [status]);
 
   const onAudio = useCallback((buffer: { data: ArrayBuffer; sampleRate: number }) => {
     const socket = socketRef.current;
@@ -118,11 +146,17 @@ export default function LiveTutor() {
     return () => animation.stop();
   }, [pulse, status]);
 
-  const startMic = useCallback(async () => {
+  const startMic = useCallback(async (expectedSocket?: WebSocket) => {
     const permission = await requestRecordingPermissionsAsync();
+    if (expectedSocket && socketRef.current !== expectedSocket) return;
     if (!permission.granted) throw new Error('Microphone permission is required for the voice tutor.');
     activeRef.current = true;
     await stream.start();
+    if (expectedSocket && socketRef.current !== expectedSocket) {
+      activeRef.current = false;
+      try { await stream.stop(); } catch { /* stream may already be stopped */ }
+      return;
+    }
     setStatus('listening');
   }, [stream]);
 
@@ -132,6 +166,8 @@ export default function LiveTutor() {
   }, [stream]);
 
   const endSession = useCallback(() => {
+    if (setupTimerRef.current) clearTimeout(setupTimerRef.current);
+    setupTimerRef.current = null;
     void stopMic();
     socketRef.current?.close();
     socketRef.current = null;
@@ -142,6 +178,7 @@ export default function LiveTutor() {
   }, [stopMic]);
 
   useEffect(() => () => {
+    if (setupTimerRef.current) clearTimeout(setupTimerRef.current);
     activeRef.current = false;
     try { void stream.stop(); } catch { /* screen is closing */ }
     socketRef.current?.close();
@@ -150,33 +187,55 @@ export default function LiveTutor() {
 
   const begin = async () => {
     if (status === 'connecting' || status === 'listening' || status === 'speaking') return;
-    setStatus('connecting'); setError('');
+    setConnectHint('Preparing your tutor session…');
+    statusRef.current = 'connecting';
+    setStatus('connecting');
+    setError('');
     try {
       if (!id) throw new Error('Select a PDF before starting the tutor.');
       const body = await (await apiFetch('/api/live/session', { method: 'POST', body: JSON.stringify({ document_id: id }) })).json();
       if (!body?.token || !body?.model) throw new Error('The backend returned an incomplete Gemini Live session.');
+      setConnectHint('Session created. Opening live connection…');
+      const modelName = String(body.model).startsWith('models/') ? String(body.model) : `models/${body.model}`;
       responseRef.current = ''; responseAudioRef.current = []; finishingRef.current = false; outputStartedRef.current = false; outputSampleRateRef.current = 24000;
       const socket = new WebSocket(`${LIVE_URL}?access_token=${encodeURIComponent(body.token)}`);
+      socket.binaryType = 'arraybuffer';
       socketRef.current = socket;
-      socket.onopen = () => socket.send(JSON.stringify({ setup: { model: `models/${body.model}`, generationConfig: { responseModalities: ['AUDIO'] }, inputAudioTranscription: {}, outputAudioTranscription: {} } }));
-      socket.onmessage = (event) => {
-        let data: any;
-        try { data = JSON.parse(String(event.data)); } catch { return; }
+      setupTimerRef.current = setTimeout(() => {
+        if (socketRef.current !== socket) return;
+        setError('Tutor setup timed out. Please reconnect.');
+        statusRef.current = 'error';
+        setStatus('error');
+        socket.close();
+      }, 25000);
+      socket.onopen = () => {
+        if (socketRef.current !== socket) return;
+        setConnectHint('Connected. Finalizing tutor session…');
+        socket.send(JSON.stringify({ setup: { model: modelName, generationConfig: { responseModalities: ['AUDIO'] }, inputAudioTranscription: {}, outputAudioTranscription: {} } }));
+      };
+      const handleMessage = (data: Record<string, any> | null) => {
+        if (!data || socketRef.current !== socket) return;
         if (data.error) {
           const detail = typeof data.error.message === 'string' ? data.error.message : typeof data.error.status === 'string' ? data.error.status : 'Gemini rejected the live session setup.';
-          setError(detail.replace(/AIza[\w-]+/g, '[redacted]').replace(/auth_tokens\/[\w-]+/g, '[redacted]'));
+          setError(redactSecretText(detail));
+          statusRef.current = 'error';
           setStatus('error');
           socket.close();
           return;
         }
-        if (data.error) {
-          const detail = typeof data.error.message === 'string' ? data.error.message : typeof data.error.status === 'string' ? data.error.status : 'Gemini rejected the live session setup.';
-          setError(detail.replace(/AIza[\w-]+/g, '[redacted]').replace(/auth_tokens\/[\w-]+/g, '[redacted]'));
-          setStatus('error');
-          socket.close();
+        if ('setupComplete' in data) {
+          if (setupTimerRef.current) clearTimeout(setupTimerRef.current);
+          setupTimerRef.current = null;
+          setConnectHint('Connected. Starting microphone…');
+          void startMic(socket).catch((reason) => {
+            if (socketRef.current !== socket) return;
+            setError(redactSecretText(reason instanceof Error ? reason.message : 'Could not start microphone.'));
+            statusRef.current = 'error';
+            setStatus('error');
+            socket.close();
+          });
           return;
         }
-        if (data.setupComplete) { void startMic().catch((reason) => { setError(reason instanceof Error ? reason.message : 'Could not start microphone.'); setStatus('error'); }); return; }
         const server = data.serverContent;
         if (!server) return;
         if (server.inputTranscription?.text) {
@@ -206,22 +265,54 @@ export default function LiveTutor() {
             const answer = responseRef.current.trim();
             try {
               if (responseAudioRef.current.length) await playPcmResponse(responseAudioRef.current, outputSampleRateRef.current, (cancel) => { cancelPlaybackRef.current = cancel; });
-              else if (answer) await new Promise<void>((resolve) => Speech.speak(answer, { rate: 0.95, onDone: resolve, onError: resolve }));
+              else if (answer) await new Promise<void>((resolve) => Speech.speak(answer, { rate: 0.8, pitch: 1.0, onDone: () => resolve(), onError: () => resolve() }));
             } catch {
-              if (answer) await new Promise<void>((resolve) => Speech.speak(answer, { rate: 0.95, onDone: resolve, onError: resolve }));
+              if (answer) await new Promise<void>((resolve) => Speech.speak(answer, { rate: 0.8, pitch: 1.0, onDone: () => resolve(), onError: () => resolve() }));
             }
             cancelPlaybackRef.current = null;
             if (socketRef.current !== socket) return;
             if (answer) setMessages((previous) => [...previous, { role: 'assistant', text: answer }]);
             responseRef.current = ''; responseAudioRef.current = []; finishingRef.current = false; outputStartedRef.current = false; setDraft('');
-            await startMic().catch((reason) => { setError(reason instanceof Error ? reason.message : 'Could not restart microphone.'); setStatus('error'); });
+            await startMic(socket).catch((reason) => {
+              if (socketRef.current !== socket) return;
+              setError(redactSecretText(reason instanceof Error ? reason.message : 'Could not restart microphone.'));
+              statusRef.current = 'error';
+              setStatus('error');
+            });
           })();
         }
       };
-      socket.onerror = () => { setError('Could not connect to Gemini Live. Check the backend and Gemini Live access.'); setStatus('error'); };
-      socket.onclose = (event) => { activeRef.current = false; if (socketRef.current === socket) { socketRef.current = null; setError((previous) => previous || (event.reason ? `Tutor connection closed (${event.code}): ${event.reason}` : `Tutor connection closed (${event.code}). Check Gemini Live access and reconnect.`)); setStatus((current) => current === 'idle' ? current : 'error'); } };
+      socket.onmessage = (event) => {
+        if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
+          void event.data.text().then((text) => {
+            try { handleMessage(JSON.parse(text) as Record<string, any>); } catch { /* ignore non-JSON frame */ }
+          }).catch(() => undefined);
+          return;
+        }
+        try { handleMessage(parseSocketPayload(event.data)); } catch { /* ignore non-JSON frame */ }
+      };
+      socket.onerror = () => {
+        if (socketRef.current !== socket) return;
+        setError('Could not connect to Gemini Live. Check the backend and Gemini Live access.');
+        statusRef.current = 'error';
+        setStatus('error');
+      };
+      socket.onclose = (event) => {
+        if (socketRef.current !== socket) return;
+        if (setupTimerRef.current) clearTimeout(setupTimerRef.current);
+        setupTimerRef.current = null;
+        activeRef.current = false;
+        void stopMic();
+        socketRef.current = null;
+        if (statusRef.current === 'idle') return;
+        const reason = event.reason ? redactSecretText(event.reason) : '';
+        setError((previous) => previous || (reason ? `Tutor connection closed (${event.code}): ${reason}` : `Tutor connection closed (${event.code}). Check Gemini Live access and reconnect.`));
+        statusRef.current = 'error';
+        setStatus('error');
+      };
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not start the voice tutor.');
+      setError(redactSecretText(reason instanceof Error ? reason.message : 'Could not start the voice tutor.'));
+      statusRef.current = 'error';
       setStatus('error');
     }
   };
@@ -245,7 +336,7 @@ export default function LiveTutor() {
     {!!error && status !== 'error' && <Text style={styles.error}>{error}</Text>}
     {status === 'idle' || status === 'error' ? <Pressable accessibilityRole="button" onPress={() => void begin()} style={styles.startButton}><Text style={styles.buttonText}>{status === 'error' ? 'Reconnect tutor' : 'Start voice tutor'}</Text></Pressable> : <View style={styles.activePanel}><View style={styles.statusLine}>{status === 'connecting' && <ActivityIndicator color="#0f766e" />}<Text style={styles.statusText}>{status === 'connecting' ? 'Connecting to tutor…' : status === 'speaking' ? 'Tutor is speaking…' : 'Listening…'}</Text></View><Pressable accessibilityRole="button" onPress={endSession} style={styles.endButton}><Text style={styles.endText}>End session</Text></Pressable></View>}
     {status === 'listening' && <View style={styles.typeRow}><TextInput value={draft} onChangeText={setDraft} placeholder="Or type a question" placeholderTextColor="#94a3b8" style={styles.input} onSubmitEditing={sendText} returnKeyType="send" /><Pressable accessibilityRole="button" onPress={sendText} style={styles.send}><Text style={styles.sendText}>Send</Text></Pressable></View>}
-    {(status === 'connecting' || status === 'listening' || status === 'speaking') && <View pointerEvents="none" accessibilityLiveRegion="polite" style={styles.liveOverlay}><View style={styles.liveCard}>{status === 'connecting' ? <ActivityIndicator size="large" color="#0e9f73" /> : <><Animated.View style={[styles.pulseRing, { transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.3] }) }], opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.65, 0.16] }) }]} /><View style={[styles.liveIcon, status === 'speaking' && styles.liveIconSpeaking]}><Text style={styles.liveIconText}>{status === 'speaking' ? '✦' : '●'}</Text></View></>}<Text style={styles.liveTitle}>{status === 'connecting' ? 'Connecting to your tutor' : status === 'speaking' ? 'Your tutor is speaking' : 'I’m listening'}</Text><Text style={styles.liveHint}>{status === 'connecting' ? 'Getting your microphone and PDF ready' : status === 'speaking' ? 'Explaining the answer from your PDF' : 'Ask a question about this document'}</Text>{status !== 'connecting' && <View style={styles.wave}>{[0, 1, 2, 3, 4, 5, 6].map((bar) => <Animated.View key={bar} style={[styles.waveBar, { height: 8 + ((bar * 7) % 13), opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1] }) }]} />)}</View>}</View></View>}
+    {(status === 'connecting' || status === 'listening' || status === 'speaking') && <View pointerEvents="none" accessibilityLiveRegion="polite" style={styles.liveOverlay}><View style={styles.liveCard}>{status === 'connecting' ? <ActivityIndicator size="large" color="#0e9f73" /> : <><Animated.View style={[styles.pulseRing, { transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.3] }) }], opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.65, 0.16] }) }]} /><View style={[styles.liveIcon, status === 'speaking' && styles.liveIconSpeaking]}><Text style={styles.liveIconText}>{status === 'speaking' ? '✦' : '●'}</Text></View></>}<Text style={styles.liveTitle}>{status === 'connecting' ? 'Connecting to your tutor' : status === 'speaking' ? 'Your tutor is speaking' : 'I’m listening'}</Text><Text style={styles.liveHint}>{status === 'connecting' ? connectHint : status === 'speaking' ? 'Explaining the answer from your PDF' : 'Ask a question about this document'}</Text>{status !== 'connecting' && <View style={styles.wave}>{[0, 1, 2, 3, 4, 5, 6].map((bar) => <Animated.View key={bar} style={[styles.waveBar, { height: 8 + ((bar * 7) % 13), opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1] }) }]} />)}</View>}</View></View>}
     {status === 'error' && <View pointerEvents="none" style={styles.errorOverlay}><View style={styles.errorCard}><Text style={styles.errorTitle}>Tutor isn’t connected</Text><Text style={styles.errorMessage}>{error || 'The voice session ended before listening started. Tap reconnect to try again.'}</Text></View></View>}
   </View>;
 }

@@ -1,4 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
+import { fetch as expoFetch } from 'expo/fetch';
+import { File } from 'expo-file-system';
 import { API_URL, TOKEN_KEY } from './auth';
 
 export async function apiFetch(path: string, init: RequestInit = {}) {
@@ -13,4 +15,35 @@ export async function apiFetch(path: string, init: RequestInit = {}) {
     throw new Error(typeof data.detail === 'string' ? data.detail : `Request failed (${response.status})`);
   }
   return response;
+}
+
+const PDF_MIME = 'application/pdf';
+const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+export async function uploadStudyFile(uri: string, filename: string, mimeType?: string) {
+  const token = await SecureStore.getItemAsync(TOKEN_KEY);
+  const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  let response = await expoFetch(
+    `${API_URL}/api/documents/upload-file?filename=${encodeURIComponent(filename)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', ...authHeaders },
+      body: new File(uri),
+    },
+  );
+  if (response.status === 404 || response.status === 405) {
+    const body = new FormData();
+    const resolvedType = mimeType || (filename.toLowerCase().endsWith('.docx') ? DOCX_MIME : PDF_MIME);
+    body.append('file', { uri, name: filename, type: resolvedType } as unknown as Blob);
+    response = await fetch(`${API_URL}/api/documents/upload`, {
+      method: 'POST',
+      headers: authHeaders,
+      body,
+    }) as unknown as typeof response;
+  }
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(typeof data.detail === 'string' ? data.detail : `Upload failed (${response.status})`);
+  }
+  return response.json();
 }

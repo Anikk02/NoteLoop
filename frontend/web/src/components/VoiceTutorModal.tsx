@@ -19,6 +19,29 @@ function encodePcm(samples: Float32Array) {
   return window.btoa(binary);
 }
 
+function redactSecretText(text: string) {
+  return text
+    .replace(/AIza[\w-]+/g, '[redacted]')
+    .replace(/auth_tokens\/[\w-]+/g, '[redacted]')
+    .replace(/access_token=[^&\s]+/g, 'access_token=[redacted]');
+}
+
+function decodeUtf8(bytes: Uint8Array) {
+  if (typeof TextDecoder !== 'undefined') return new TextDecoder('utf-8').decode(bytes);
+  let binary = '';
+  for (let index = 0; index < bytes.length; index += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(index, Math.min(index + 0x8000, bytes.length)));
+  }
+  return decodeURIComponent(escape(binary));
+}
+
+function parseSocketPayload(data: unknown): Record<string, any> | null {
+  if (typeof data === 'string') return JSON.parse(data) as Record<string, any>;
+  if (data instanceof ArrayBuffer) return JSON.parse(decodeUtf8(new Uint8Array(data))) as Record<string, any>;
+  if (ArrayBuffer.isView(data)) return JSON.parse(decodeUtf8(new Uint8Array(data.buffer, data.byteOffset, data.byteLength))) as Record<string, any>;
+  return null;
+}
+
 export default function VoiceTutorModal({ open, documentId, title, onClose }: { open: boolean; documentId: string; title: string; onClose: () => void }) {
   const socketRef = useRef<WebSocket | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -36,11 +59,16 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
   const assistantTextRef = useRef('');
   const transcriptRef = useRef('');
   const sessionRef = useRef(false);
+  const setupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const statusRef = useRef<Status>('idle');
   const [status, setStatus] = useState<Status>('idle');
+  const [connectHint, setConnectHint] = useState('Preparing your tutor session…');
   const [messages, setMessages] = useState<Line[]>([]);
   const [draft, setDraft] = useState('');
   const [question, setQuestion] = useState('');
   const [error, setError] = useState('');
+
+  useEffect(() => { statusRef.current = status; }, [status]);
 
   const stopMic = useCallback(async () => {
     processorRef.current?.disconnect(); processorRef.current = null;
@@ -50,10 +78,20 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
     contextRef.current = null;
   }, []);
 
-  const startMic = useCallback(async () => {
+  const startMic = useCallback(async (expectedSocket?: WebSocket) => {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('Microphone access requires HTTPS or localhost in a supported browser.');
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    if (expectedSocket && socketRef.current !== expectedSocket) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
     const context = new AudioContext({ sampleRate: 16000 });
+    await context.resume();
+    if (expectedSocket && socketRef.current !== expectedSocket) {
+      stream.getTracks().forEach((track) => track.stop());
+      if (context.state !== 'closed') await context.close();
+      return;
+    }
     const source = context.createMediaStreamSource(stream);
     const processor = context.createScriptProcessor(4096, 1, 1);
     processor.onaudioprocess = (event) => {
@@ -68,6 +106,8 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
   }, []);
 
   const closeSession = useCallback(() => {
+    if (setupTimerRef.current) clearTimeout(setupTimerRef.current);
+    setupTimerRef.current = null;
     sessionRef.current = false;
     turnCompleteRef.current = false;
     hasAudioRef.current = false;
@@ -91,13 +131,18 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
 
   const startSession = async () => {
     if (status === 'connecting' || status === 'listening' || status === 'speaking') return;
-    setError(''); setStatus('connecting');
+    setError('');
+    setConnectHint('Preparing your tutor session…');
+    statusRef.current = 'connecting';
+    setStatus('connecting');
     try {
       if (!documentId) throw new Error('Select a PDF before starting the tutor.');
       const response = await apiFetch('/api/live/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ document_id: documentId }) });
       const body = await response.json();
       if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `Could not create a live session (${response.status}).`);
       if (typeof body.token !== 'string' || typeof body.model !== 'string') throw new Error('The backend returned an incomplete Gemini Live session.');
+      setConnectHint('Session created. Opening live connection…');
+      const modelName = body.model.startsWith('models/') ? body.model : `models/${body.model}`;
       assistantTextRef.current = '';
       transcriptRef.current = '';
       pendingAudioRef.current = 0;
@@ -107,8 +152,20 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
       fallbackSpeechRef.current = false;
       outputStartedRef.current = false;
       const socket = new WebSocket(`${LIVE_URL}?access_token=${encodeURIComponent(body.token)}`);
+      socket.binaryType = 'arraybuffer';
       socketRef.current = socket;
-      socket.onopen = () => socket.send(JSON.stringify({ setup: { model: `models/${body.model}`, generationConfig: { responseModalities: ['AUDIO'] }, inputAudioTranscription: {}, outputAudioTranscription: {} } }));
+      setupTimerRef.current = setTimeout(() => {
+        if (socketRef.current !== socket || sessionRef.current) return;
+        setError('The tutor did not finish connecting. Please reconnect.');
+        statusRef.current = 'error';
+        setStatus('error');
+        socket.close();
+      }, 25000);
+      socket.onopen = () => {
+        if (socketRef.current !== socket) return;
+        setConnectHint('Connected. Finalizing tutor session…');
+        socket.send(JSON.stringify({ setup: { model: modelName, generationConfig: { responseModalities: ['AUDIO'] }, inputAudioTranscription: {}, outputAudioTranscription: {} } }));
+      };
       const finishTurn = () => {
         if (!sessionRef.current || !turnCompleteRef.current || pendingAudioRef.current > 0) return;
         const answer = assistantTextRef.current.trim();
@@ -172,19 +229,28 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
         };
         source.start(startsAt);
       };
-      socket.onmessage = (event) => {
-        let data: any;
-        try { data = JSON.parse(String(event.data)); } catch { return; }
+      const handleMessage = (data: Record<string, any> | null) => {
+        if (!data || socketRef.current !== socket) return;
         if (data.error) {
           const detail = typeof data.error.message === 'string' ? data.error.message : typeof data.error.status === 'string' ? data.error.status : 'Gemini rejected the live session setup.';
-          setError(detail.replace(/AIza[\w-]+/g, '[redacted]').replace(/auth_tokens\/[\w-]+/g, '[redacted]'));
+          setError(redactSecretText(detail));
+          statusRef.current = 'error';
           setStatus('error');
           socket.close();
           return;
         }
-        if (data.setupComplete) {
+        if ('setupComplete' in data) {
+          if (setupTimerRef.current) clearTimeout(setupTimerRef.current);
+          setupTimerRef.current = null;
           sessionRef.current = true;
-          void startMic().catch((reason) => { setError(reason instanceof Error ? reason.message : 'Microphone could not start.'); setStatus('error'); });
+          setConnectHint('Connected. Starting microphone…');
+          void startMic(socket).catch((reason) => {
+            if (socketRef.current !== socket) return;
+            setError(redactSecretText(reason instanceof Error ? reason.message : 'Microphone could not start.'));
+            statusRef.current = 'error';
+            setStatus('error');
+            socket.close();
+          });
           return;
         }
         const server = data.serverContent;
@@ -208,8 +274,35 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
           finishTurn();
         }
       };
-      socket.onerror = () => { sessionRef.current = false; setError('Could not connect to Gemini Live. Check backend access and network connection.'); setStatus('error'); };
-      socket.onclose = () => { if (socketRef.current === socket && sessionRef.current) { sessionRef.current = false; setError('The Gemini Live session ended.'); setStatus('error'); } };
+      socket.onmessage = (event) => {
+        if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
+          void event.data.text().then((text) => {
+            try { handleMessage(JSON.parse(text) as Record<string, any>); } catch { /* ignore non-JSON frame */ }
+          }).catch(() => undefined);
+          return;
+        }
+        try { handleMessage(parseSocketPayload(event.data)); } catch { /* ignore non-JSON frame */ }
+      };
+      socket.onerror = () => {
+        if (socketRef.current !== socket) return;
+        sessionRef.current = false;
+        setError('Could not connect to Gemini Live. Check backend access and network connection.');
+        statusRef.current = 'error';
+        setStatus('error');
+      };
+      socket.onclose = (event) => {
+        if (socketRef.current !== socket) return;
+        if (setupTimerRef.current) clearTimeout(setupTimerRef.current);
+        setupTimerRef.current = null;
+        sessionRef.current = false;
+        socketRef.current = null;
+        void stopMic();
+        if (statusRef.current === 'error' || statusRef.current === 'idle') return;
+        const reason = event.reason ? redactSecretText(event.reason) : '';
+        setError(reason ? `Tutor connection closed (${event.code}): ${reason}` : `Tutor connection closed (${event.code}). Check Gemini Live access and reconnect.`);
+        statusRef.current = 'error';
+        setStatus('error');
+      };
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not start the tutor.'); setStatus('error'); }
   };
 
@@ -232,7 +325,7 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
           {status === 'speaking' ? <Volume2 className="relative h-10 w-10" /> : status === 'listening' ? <Mic className="relative h-10 w-10" /> : status === 'error' ? <MicOff className="relative h-10 w-10" /> : status === 'connecting' || status === 'thinking' ? <Activity className="relative h-10 w-10 animate-pulse" /> : <Headphones className="relative h-10 w-10" />}
         </div>
         <h3 className="mt-4 text-xl font-bold text-ink-900">{statusText[status]}</h3>
-        <p className="mt-1 text-center text-sm text-ink-500">{status === 'listening' ? 'Ask a question about this PDF.' : status === 'speaking' ? 'Your answer is grounded in the selected document.' : status === 'thinking' ? 'One moment while I prepare a clear answer.' : status === 'error' ? error : 'Talk through the ideas in your study document.'}</p>
+        <p className="mt-1 text-center text-sm text-ink-500">{status === 'connecting' ? connectHint : status === 'listening' ? 'Ask a question about this PDF.' : status === 'speaking' ? 'Your answer is grounded in the selected document.' : status === 'thinking' ? 'One moment while I prepare a clear answer.' : status === 'error' ? error : 'Talk through the ideas in your study document.'}</p>
       </div>
       <div className="min-h-28 flex-1 space-y-2 overflow-y-auto border-y border-ink-100 bg-ink-50/60 px-4 py-3">
         {messages.length === 0 && <div className="flex h-full min-h-20 flex-col items-center justify-center text-center text-xs text-ink-400"><Sparkles className="mb-2 h-5 w-5 text-brand-400" />Your conversation will appear here.</div>}
