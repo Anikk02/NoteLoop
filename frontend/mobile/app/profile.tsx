@@ -164,7 +164,6 @@ export default function Profile() {
 
         <View style={s.card}>
           <Text style={s.heading}>{t('profile.permissionsHeading')}</Text>
-          <Text style={s.helper}>{t('profile.permissionsHelper')}</Text>
           {permissions.map((item) => (
             <View key={item.key} style={s.permRow}>
               <View style={s.permInfo}>

@@ -93,7 +93,6 @@ const EN = {
   'profile.languageHelper': 'Changes app menus, AI answers, and Voice Tutor going forward. Existing saved notes and history stay in their original language.',
   'profile.languageSaved': 'Language updated',
   'profile.permissionsHeading': 'App permissions',
-  'profile.permissionsHelper': 'Android and iOS ask for permissions inside the app rather than during installation. Speaker playback and PDF/Word uploads work automatically without extra storage permission.',
   'profile.permMic': 'Microphone',
   'profile.permMicDetail': 'Required for AI Voice Tutor',
   'profile.permCam': 'Camera',
@@ -149,6 +148,9 @@ const EN = {
   'tutor.typePlaceholder': 'Or type a question',
   'tutor.askHint': 'Ask a question about this document',
   'tutor.speakingHint': 'Explaining the answer from your document',
+  'tutor.paused': 'Listening paused',
+  'tutor.pausedHint': 'No reply for 2 minutes, so the tutor stopped listening. Your transcript is still here—resume listening, type a question, or save an answer to Notes.',
+  'tutor.resumeListening': 'Resume listening',
 
   // Practice & Focus
   'practice.eyebrow': 'STUDY LAB',
@@ -315,7 +317,6 @@ const HI: Record<TranslationKey, string> = {
   'profile.languageHelper': 'ऐप के मेनू, AI उत्तर और वॉइस ट्यूटर की भाषा बदलती है। पहले से सहेजे गए नोट्स और इतिहास अपनी मूल भाषा में ही रहेंगे।',
   'profile.languageSaved': 'भाषा बदल गई',
   'profile.permissionsHeading': 'ऐप अनुमतियाँ',
-  'profile.permissionsHelper': 'Android और iOS इंस्टॉलेशन के बजाय ऐप के अंदर अनुमति पूछते हैं। स्पीकर और PDF/Word अपलोड बिना अतिरिक्त स्टोरेज अनुमति के काम करते हैं।',
   'profile.permMic': 'माइक्रोफ़ोन',
   'profile.permMicDetail': 'AI वॉइस ट्यूटर के लिए आवश्यक',
   'profile.permCam': 'कैमरा',
@@ -370,6 +371,9 @@ const HI: Record<TranslationKey, string> = {
   'tutor.typePlaceholder': 'या सवाल टाइप करें',
   'tutor.askHint': 'इस दस्तावेज़ के बारे में सवाल पूछें',
   'tutor.speakingHint': 'आपके दस्तावेज़ से उत्तर समझाया जा रहा है',
+  'tutor.paused': 'सुनना रुका हुआ है',
+  'tutor.pausedHint': '2 मिनट तक कोई जवाब नहीं मिला, इसलिए ट्यूटर ने सुनना बंद कर दिया। आपकी बातचीत यहीं है—सुनना फिर शुरू करें, सवाल टाइप करें या जवाब नोट्स में सहेजें।',
+  'tutor.resumeListening': 'सुनना फिर शुरू करें',
 
   'practice.eyebrow': 'स्टडी लैब',
   'practice.title': 'अभ्यास और फ़ोकस',
@@ -530,7 +534,6 @@ const BN: Record<TranslationKey, string> = {
   'profile.languageHelper': 'অ্যাপের মেনু, AI উত্তর এবং ভয়েস টিউটরের ভাষা পরিবর্তন করে। আগে সংরক্ষিত নোটস ও ইতিহাস তাদের মূল ভাষাতেই থাকবে।',
   'profile.languageSaved': 'ভাষা পরিবর্তিত হয়েছে',
   'profile.permissionsHeading': 'অ্যাপ অনুমতি',
-  'profile.permissionsHelper': 'Android ও iOS ইনস্টলের সময় নয়, অ্যাপের ভেতরে অনুমতি চায়। স্পিকার এবং PDF/Word আপলোড অতিরিক্ত স্টোরেজ অনুমতি ছাড়াই কাজ করে।',
   'profile.permMic': 'মাইক্রোফোন',
   'profile.permMicDetail': 'AI ভয়েস টিউটরের জন্য প্রয়োজন',
   'profile.permCam': 'ক্যামেরা',
@@ -585,6 +588,9 @@ const BN: Record<TranslationKey, string> = {
   'tutor.typePlaceholder': 'অথবা প্রশ্ন লিখুন',
   'tutor.askHint': 'এই ডকুমেন্ট সম্পর্কে প্রশ্ন করুন',
   'tutor.speakingHint': 'আপনার ডকুমেন্ট থেকে উত্তর বোঝানো হচ্ছে',
+  'tutor.paused': 'শোনা বন্ধ আছে',
+  'tutor.pausedHint': '2 মিনিট কোনো জবাব না পাওয়ায় টিউটর শোনা বন্ধ করেছে। আপনার কথোপকথন এখানেই আছে—আবার শোনা শুরু করুন, প্রশ্ন লিখুন বা উত্তর নোটসে সংরক্ষণ করুন।',
+  'tutor.resumeListening': 'আবার শোনা শুরু করুন',
 
   'practice.eyebrow': 'স্টাডি ল্যাব',
   'practice.title': 'অনুশীলন ও ফোকাস',

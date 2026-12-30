@@ -3,9 +3,16 @@ import { Activity, Headphones, Mic, MicOff, Send, Sparkles, Volume2, X } from 'l
 import { apiFetch } from '@/lib/api';
 import FormattedAnswer from '@/components/FormattedAnswer';
 
-type Status = 'idle' | 'connecting' | 'listening' | 'thinking' | 'speaking' | 'error';
+type Status = 'idle' | 'connecting' | 'listening' | 'thinking' | 'speaking' | 'paused' | 'error';
 type Line = { role: 'user' | 'assistant'; text: string };
 const LIVE_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
+const TURN_RESUME_TIMEOUT_MS = 120000;
+
+function voiceTutorNoteTitle(text: string) {
+  const snippet = text.replace(/[#*_`>]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!snippet) return 'Voice tutor answer';
+  return snippet.length > 60 ? `${snippet.slice(0, 57).trimEnd()}…` : snippet;
+}
 
 function encodePcm(samples: Float32Array) {
   const bytes = new Uint8Array(samples.length * 2);
@@ -60,6 +67,8 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
   const transcriptRef = useRef('');
   const sessionRef = useRef(false);
   const setupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const armResumeTimerRef = useRef<(() => void) | null>(null);
   const statusRef = useRef<Status>('idle');
   const [status, setStatus] = useState<Status>('idle');
   const [connectHint, setConnectHint] = useState('Preparing your tutor session…');
@@ -67,8 +76,15 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
   const [draft, setDraft] = useState('');
   const [question, setQuestion] = useState('');
   const [error, setError] = useState('');
+  const [savedAnswerIndexes, setSavedAnswerIndexes] = useState<number[]>([]);
+  const [savingAnswerIndex, setSavingAnswerIndex] = useState<number | null>(null);
 
   useEffect(() => { statusRef.current = status; }, [status]);
+
+  const clearResumeTimer = useCallback(() => {
+    if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+    resumeTimerRef.current = null;
+  }, []);
 
   const stopMic = useCallback(async () => {
     processorRef.current?.disconnect(); processorRef.current = null;
@@ -96,6 +112,15 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
     const sendPcmChunk = (samples: Float32Array) => {
       const socket = socketRef.current;
       if (!sessionRef.current || !socket || socket.readyState !== WebSocket.OPEN) return;
+      let peak = 0;
+      for (let index = 0; index < samples.length; index += 1) {
+        const level = Math.abs(samples[index]);
+        if (level > peak) peak = level;
+      }
+      if (peak > 0.02) {
+        if (statusRef.current === 'listening') armResumeTimerRef.current?.();
+        else clearResumeTimer();
+      }
       const pcm = encodePcm(samples);
       socket.send(JSON.stringify({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data: pcm } } }));
     };
@@ -147,11 +172,12 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
     source.connect(processor); processor.connect(context.destination);
     streamRef.current = stream; contextRef.current = context; sourceRef.current = source; processorRef.current = processor;
     setStatus('listening');
-  }, []);
+  }, [clearResumeTimer]);
 
   const closeSession = useCallback(() => {
     if (setupTimerRef.current) clearTimeout(setupTimerRef.current);
     setupTimerRef.current = null;
+    clearResumeTimer();
     sessionRef.current = false;
     turnCompleteRef.current = false;
     hasAudioRef.current = false;
@@ -166,7 +192,36 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
     pendingAudioRef.current = 0;
     playbackCursorRef.current = 0;
     setStatus('idle');
-  }, [stopMic]);
+  }, [stopMic, clearResumeTimer]);
+
+  const armResumeTimer = useCallback(() => {
+    clearResumeTimer();
+    resumeTimerRef.current = setTimeout(() => {
+      resumeTimerRef.current = null;
+      if (statusRef.current !== 'listening') return;
+      void stopMic();
+      statusRef.current = 'paused';
+      setStatus('paused');
+    }, TURN_RESUME_TIMEOUT_MS);
+  }, [clearResumeTimer, stopMic]);
+
+  useEffect(() => {
+    armResumeTimerRef.current = armResumeTimer;
+  }, [armResumeTimer]);
+
+  const resumeListening = useCallback(() => {
+    const socket = socketRef.current;
+    if (!socket || socket.readyState !== WebSocket.OPEN || statusRef.current !== 'paused') return;
+    setError('');
+    void startMic(socket).then(() => {
+      if (socketRef.current === socket) armResumeTimer();
+    }).catch((reason) => {
+      if (socketRef.current !== socket) return;
+      setError(redactSecretText(reason instanceof Error ? reason.message : 'Could not restart microphone.'));
+      statusRef.current = 'paused';
+      setStatus('paused');
+    });
+  }, [armResumeTimer, startMic]);
 
   useEffect(() => {
     if (!open) closeSession();
@@ -176,6 +231,7 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
   const startSession = async () => {
     if (status === 'connecting' || status === 'listening' || status === 'speaking') return;
     setError('');
+    clearResumeTimer();
     setConnectHint('Preparing your tutor session…');
     statusRef.current = 'connecting';
     setStatus('connecting');
@@ -210,10 +266,19 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
         setConnectHint('Connected. Finalizing tutor session…');
         socket.send(JSON.stringify({ setup: { model: modelName, generationConfig: { responseModalities: ['AUDIO'] }, inputAudioTranscription: {}, outputAudioTranscription: {} } }));
       };
+      const resumeMic = () => {
+        void startMic().then(() => {
+          if (sessionRef.current && socketRef.current === socket) armResumeTimer();
+        }).catch((reason) => {
+          setError(reason instanceof Error ? reason.message : 'Microphone could not restart.');
+          statusRef.current = 'error';
+          setStatus('error');
+        });
+      };
       const finishTurn = () => {
         if (!sessionRef.current || !turnCompleteRef.current || pendingAudioRef.current > 0) return;
         const answer = assistantTextRef.current.trim();
-        if (!answer) { turnCompleteRef.current = false; outputStartedRef.current = false; void startMic().catch(() => setStatus('error')); return; }
+        if (!answer) { turnCompleteRef.current = false; outputStartedRef.current = false; resumeMic(); return; }
         if (!hasAudioRef.current && !fallbackSpeechRef.current && window.speechSynthesis) {
           fallbackSpeechRef.current = true;
           setStatus('speaking');
@@ -226,7 +291,7 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
             assistantTextRef.current = '';
             setMessages((current) => [...current, { role: 'assistant', text: answer }]);
             setDraft('');
-            void startMic().catch((reason) => { setError(reason instanceof Error ? reason.message : 'Microphone could not restart.'); setStatus('error'); });
+            resumeMic();
           };
           utterance.onend = finishFallback;
           utterance.onerror = finishFallback;
@@ -239,7 +304,7 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
         hasAudioRef.current = false;
         setDraft('');
         setMessages((current) => [...current, { role: 'assistant', text: answer }]);
-        void startMic().catch((reason) => { setError(reason instanceof Error ? reason.message : 'Microphone could not restart.'); setStatus('error'); });
+        resumeMic();
       };
       const startPlayback = (encoded: string, mimeType?: string) => {
         hasAudioRef.current = true;
@@ -276,6 +341,7 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
       const handleMessage = (data: Record<string, any> | null) => {
         if (!data || socketRef.current !== socket) return;
         if (data.error) {
+          clearResumeTimer();
           const detail = typeof data.error.message === 'string' ? data.error.message : typeof data.error.status === 'string' ? data.error.status : 'Gemini rejected the live session setup.';
           setError(redactSecretText(detail));
           statusRef.current = 'error';
@@ -288,7 +354,9 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
           setupTimerRef.current = null;
           sessionRef.current = true;
           setConnectHint('Connected. Starting microphone…');
-          void startMic(socket).catch((reason) => {
+          void startMic(socket).then(() => {
+            if (sessionRef.current && socketRef.current === socket) armResumeTimer();
+          }).catch((reason) => {
             if (socketRef.current !== socket) return;
             setError(redactSecretText(reason instanceof Error ? reason.message : 'Microphone could not start.'));
             statusRef.current = 'error';
@@ -299,6 +367,7 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
         }
         const server = data.serverContent;
         if (!server) return;
+        clearResumeTimer();
         if (server.inputTranscription?.text) {
           transcriptRef.current += server.inputTranscription.text;
           setDraft(transcriptRef.current);
@@ -329,6 +398,7 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
       };
       socket.onerror = () => {
         if (socketRef.current !== socket) return;
+        clearResumeTimer();
         sessionRef.current = false;
         setError('Could not connect to Gemini Live. Check backend access and network connection.');
         statusRef.current = 'error';
@@ -338,6 +408,7 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
         if (socketRef.current !== socket) return;
         if (setupTimerRef.current) clearTimeout(setupTimerRef.current);
         setupTimerRef.current = null;
+        clearResumeTimer();
         sessionRef.current = false;
         socketRef.current = null;
         void stopMic();
@@ -347,19 +418,42 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
         statusRef.current = 'error';
         setStatus('error');
       };
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not start the tutor.'); setStatus('error'); }
+    } catch (reason) { clearResumeTimer(); setError(reason instanceof Error ? reason.message : 'Could not start the tutor.'); setStatus('error'); }
   };
 
   const sendText = () => {
     const text = question.trim(); const socket = socketRef.current;
     if (!text || !socket || socket.readyState !== WebSocket.OPEN) return;
+    clearResumeTimer();
+    setError('');
     setMessages((current) => [...current, { role: 'user', text }]); setQuestion(''); setStatus('thinking');
     void stopMic();
     socket.send(JSON.stringify({ clientContent: { turns: [{ role: 'user', parts: [{ text }] }], turnComplete: true } }));
   };
 
+  const saveAnswerToNotes = async (index: number, text: string) => {
+    if (!text.trim() || savingAnswerIndex !== null) return;
+    setSavingAnswerIndex(index);
+    setError('');
+    try {
+      const response = await apiFetch('/api/notes', {
+        method: 'POST',
+        body: JSON.stringify({ title: voiceTutorNoteTitle(text), subject: 'Voice tutor', content: text, pinned: false }),
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(typeof data.detail === 'string' ? data.detail : `Request failed (${response.status})`);
+      }
+      setSavedAnswerIndexes((previous) => previous.includes(index) ? previous : [...previous, index]);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not save this answer to Notes.');
+    } finally {
+      setSavingAnswerIndex(null);
+    }
+  };
+
   if (!open) return null;
-  const statusText: Record<Status, string> = { idle: 'Ready when you are', connecting: 'Connecting to your tutor', listening: 'I’m listening', thinking: 'Thinking through your question', speaking: 'Your tutor is speaking', error: 'Tutor disconnected' };
+  const statusText: Record<Status, string> = { idle: 'Ready when you are', connecting: 'Connecting to your tutor', listening: 'I’m listening', thinking: 'Thinking through your question', speaking: 'Your tutor is speaking', paused: 'Listening paused', error: 'Tutor disconnected' };
   return <div className="fixed inset-0 z-[100] flex items-center justify-center bg-ink-950/55 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="AI voice tutor">
     <div className="relative flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-white/70 bg-white shadow-2xl">
       <div className="flex items-center justify-between border-b border-ink-100 px-5 py-4"><div className="min-w-0"><p className="text-[10px] font-bold uppercase tracking-[0.18em] text-brand-700">AI voice tutor</p><h2 className="truncate text-base font-bold text-ink-900">{title}</h2></div><button type="button" onClick={() => { closeSession(); onClose(); }} className="rounded-xl p-2 text-ink-400 hover:bg-ink-50" aria-label="Close tutor"><X className="h-5 w-5" /></button></div>
@@ -369,17 +463,18 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
           {status === 'speaking' ? <Volume2 className="relative h-10 w-10" /> : status === 'listening' ? <Mic className="relative h-10 w-10" /> : status === 'error' ? <MicOff className="relative h-10 w-10" /> : status === 'connecting' || status === 'thinking' ? <Activity className="relative h-10 w-10 animate-pulse" /> : <Headphones className="relative h-10 w-10" />}
         </div>
         <h3 className="mt-4 text-xl font-bold text-ink-900">{statusText[status]}</h3>
-        <p className="mt-1 text-center text-sm text-ink-500">{status === 'connecting' ? connectHint : status === 'listening' ? 'Ask a question about this PDF.' : status === 'speaking' ? 'Your answer is grounded in the selected document.' : status === 'thinking' ? 'One moment while I prepare a clear answer.' : status === 'error' ? error : 'Talk through the ideas in your study document.'}</p>
+        <p className="mt-1 text-center text-sm text-ink-500">{status === 'connecting' ? connectHint : status === 'listening' ? 'Ask a question about this PDF.' : status === 'speaking' ? 'Your answer is grounded in the selected document.' : status === 'thinking' ? 'One moment while I prepare a clear answer.' : status === 'paused' ? 'No reply for 2 minutes, so the tutor stopped listening. Your transcript is still here—resume listening, type a question, or save an answer to Notes.' : status === 'error' ? error : error || 'Talk through the ideas in your study document.'}</p>
       </div>
       <div className="min-h-28 flex-1 space-y-2 overflow-y-auto border-y border-ink-100 bg-ink-50/60 px-4 py-3">
         {messages.length === 0 && <div className="flex h-full min-h-20 flex-col items-center justify-center text-center text-xs text-ink-400"><Sparkles className="mb-2 h-5 w-5 text-brand-400" />Your conversation will appear here.</div>}
-        {messages.map((message, index) => <div key={`${index}-${message.role}`} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}><div className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${message.role === 'user' ? 'rounded-br-md bg-brand-600 text-white' : 'rounded-bl-md border border-ink-100 bg-white text-ink-800'}`}>{message.role === 'assistant' ? <FormattedAnswer text={message.text} /> : message.text}</div></div>)}
+        {messages.map((message, index) => <div key={`${index}-${message.role}`} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}><div className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${message.role === 'user' ? 'rounded-br-md bg-brand-600 text-white' : 'rounded-bl-md border border-ink-100 bg-white text-ink-800'}`}>{message.role === 'assistant' ? <><FormattedAnswer text={message.text} /><button type="button" disabled={savedAnswerIndexes.includes(index) || savingAnswerIndex !== null} onClick={() => void saveAnswerToNotes(index, message.text)} className={`mt-2.5 inline-flex items-center rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${savedAnswerIndexes.includes(index) ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-brand-100 bg-brand-50/70 text-brand-700 hover:bg-brand-50 disabled:opacity-60'}`}>{savedAnswerIndexes.includes(index) ? 'Saved to Notes' : savingAnswerIndex === index ? 'Saving…' : 'Save to Notes'}</button></> : message.text}</div></div>)}
         {!!draft && <div className="flex justify-start"><div className="max-w-[85%] rounded-2xl rounded-bl-md border border-ink-100 bg-white px-3.5 py-2.5 text-sm leading-relaxed text-ink-700"><FormattedAnswer text={draft} /></div></div>}
       </div>
-      {error && status === 'error' && <p className="px-4 pt-3 text-center text-xs text-red-600">{error}</p>}
+      {error && status !== 'idle' && status !== 'error' && <p className="px-4 pt-3 text-center text-xs text-red-600">{error}</p>}
       <div className="space-y-2 p-4">
         {status === 'idle' || status === 'error' ? <button type="button" onClick={() => void startSession()} className="w-full rounded-xl bg-brand-600 px-4 py-3 text-sm font-semibold text-white hover:bg-brand-700">{status === 'error' ? 'Reconnect tutor' : 'Start voice tutor'}</button> : <div className="flex gap-2"><input value={question} onChange={(event) => setQuestion(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') sendText(); }} placeholder="Or type a question…" className="input-base flex-1" disabled={status === 'connecting'} /><button type="button" onClick={sendText} disabled={!question.trim() || status === 'connecting'} className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-600 text-white disabled:opacity-40" aria-label="Send question"><Send className="h-4 w-4" /></button></div>}
-        {status !== 'idle' && <button type="button" onClick={() => { closeSession(); if (status === 'error') setError(''); }} className="w-full rounded-xl px-4 py-2 text-xs font-semibold text-ink-500 hover:bg-ink-50">End session</button>}
+        {status === 'paused' && <button type="button" onClick={resumeListening} className="w-full rounded-xl bg-brand-50 px-4 py-2.5 text-sm font-semibold text-brand-700 hover:bg-brand-100">Resume listening</button>}
+        {status !== 'idle' && <button type="button" onClick={() => { closeSession(); setError(''); }} className="w-full rounded-xl px-4 py-2 text-xs font-semibold text-ink-500 hover:bg-ink-50">End session</button>}
       </div>
     </div>
   </div>;

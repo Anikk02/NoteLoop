@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { createAudioPlayer, useAudioStream, requestRecordingPermissionsAsync, setAudioModeAsync } from 'expo-audio';
+import { createAudioPlaylist, useAudioStream, requestRecordingPermissionsAsync, setAudioModeAsync } from 'expo-audio';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Speech from 'expo-speech';
 import { ActivityIndicator, Animated, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -10,7 +10,15 @@ import { useI18n } from '@/lib/i18n';
 import FormattedAnswer from '@/components/FormattedAnswer';
 
 type Line = { role: 'user' | 'assistant'; text: string };
+type TutorStatus = 'idle' | 'connecting' | 'listening' | 'speaking' | 'paused' | 'error';
 const LIVE_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
+const TURN_RESUME_TIMEOUT_MS = 120000;
+
+function voiceTutorNoteTitle(text: string) {
+  const snippet = text.replace(/[#*_`>]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!snippet) return 'Voice tutor answer';
+  return snippet.length > 60 ? `${snippet.slice(0, 57).trimEnd()}…` : snippet;
+}
 
 function toBase64(bytes: Uint8Array) {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -84,27 +92,6 @@ async function writeWavSegment(chunks: Uint8Array[], sampleRate: number) {
   return uri;
 }
 
-async function playAudioPlayer(player: ReturnType<typeof createAudioPlayer>, uri: string, registerCancel: (cancel: () => void) => void) {
-  player.muted = false;
-  player.volume = 1.0;
-  try {
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const finish = () => { if (settled) return; settled = true; clearTimeout(timeout); subscription.remove(); resolve(); };
-      const timeout = setTimeout(() => { if (settled) return; settled = true; subscription.remove(); reject(new Error('Tutor audio playback timed out.')); }, 60000);
-      const subscription = player.addListener('playbackStatusUpdate', (status) => {
-        if (status.error) { if (settled) return; settled = true; clearTimeout(timeout); subscription.remove(); reject(new Error(status.error)); }
-        else if (status.didJustFinish) finish();
-      });
-      registerCancel(() => { player.pause(); finish(); });
-      player.play();
-    });
-  } finally {
-    player.remove();
-    await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
-  }
-}
-
 function redactSecretText(text: string) {
   return text
     .replace(/AIza[\w-]+/g, '[redacted]')
@@ -134,12 +121,10 @@ export default function LiveTutor() {
   const insets = useSafeAreaInsets();
   const { speechLocale, t } = useI18n();
   const socketRef = useRef<WebSocket | null>(null);
-  const cancelPlaybackRef = useRef<(() => void) | null>(null);
+  const cleanupPlaybackRef = useRef<(() => void) | null>(null);
   const responseRef = useRef('');
   const responseAudioRef = useRef<Uint8Array[]>([]);
   const pendingBytesRef = useRef(0);
-  const audioQueueRef = useRef<{ uri: string; player: ReturnType<typeof createAudioPlayer> }[]>([]);
-  const playingQueueRef = useRef(false);
   const pendingWritesRef = useRef(0);
   const writeChainRef = useRef<Promise<void>>(Promise.resolve());
   const lastFlushedTextLenRef = useRef(0);
@@ -154,16 +139,25 @@ export default function LiveTutor() {
   const transcriptRef = useRef('');
   const activeRef = useRef(false);
   const setupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const statusRef = useRef<'idle' | 'connecting' | 'listening' | 'speaking' | 'error'>('idle');
-  const [status, setStatus] = useState<'idle' | 'connecting' | 'listening' | 'speaking' | 'error'>('idle');
+  const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const armResumeTimerRef = useRef<(() => void) | null>(null);
+  const statusRef = useRef<TutorStatus>('idle');
+  const [status, setStatus] = useState<TutorStatus>('idle');
   const [connectHint, setConnectHint] = useState('Getting your microphone and PDF ready');
   const [messages, setMessages] = useState<Line[]>([]);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState('');
+  const [savedAnswerIndexes, setSavedAnswerIndexes] = useState<number[]>([]);
+  const [savingAnswerIndex, setSavingAnswerIndex] = useState<number | null>(null);
   const [micState, setMicState] = useState<'waiting' | 'active' | 'hearing' | 'silent'>('waiting');
   const pulse = useRef(new Animated.Value(0)).current;
 
   useEffect(() => { statusRef.current = status; }, [status]);
+
+  const clearResumeTimer = useCallback(() => {
+    if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+    resumeTimerRef.current = null;
+  }, []);
 
   const onAudio = useCallback((buffer: { data: ArrayBuffer | ArrayBufferView; sampleRate?: number }) => {
     const socket = socketRef.current;
@@ -188,12 +182,18 @@ export default function LiveTutor() {
         const abs = val < 0 ? -val : val;
         if (abs > peak) peak = abs;
       }
-      setMicState(peak > 450 ? 'hearing' : 'active');
+      if (peak > 450) {
+        setMicState('hearing');
+        if (statusRef.current === 'listening') armResumeTimerRef.current?.();
+        else clearResumeTimer();
+      } else {
+        setMicState('active');
+      }
     }
     const rate = Number(buffer.sampleRate) || 16000;
     const audio = toBase64(bytes);
     socket.send(JSON.stringify({ realtimeInput: { audio: { mimeType: `audio/pcm;rate=${rate}`, data: audio } } }));
-  }, []);
+  }, [clearResumeTimer]);
   const { stream } = useAudioStream({ encoding: 'int16', sampleRate: 16000, channels: 1, onBuffer: onAudio });
 
   useEffect(() => {
@@ -245,17 +245,12 @@ export default function LiveTutor() {
   const endSession = useCallback(() => {
     if (setupTimerRef.current) clearTimeout(setupTimerRef.current);
     setupTimerRef.current = null;
+    clearResumeTimer();
     void stopMic();
     socketRef.current?.close();
     socketRef.current = null;
-    cancelPlaybackRef.current?.();
-    cancelPlaybackRef.current = null;
-    for (const item of audioQueueRef.current) {
-      item.player.remove();
-      void FileSystem.deleteAsync(item.uri, { idempotent: true }).catch(() => undefined);
-    }
-    audioQueueRef.current = [];
-    playingQueueRef.current = false;
+    cleanupPlaybackRef.current?.();
+    cleanupPlaybackRef.current = null;
     pendingWritesRef.current = 0;
     lastFlushedTextLenRef.current = 0;
     responseAudioRef.current = [];
@@ -263,16 +258,52 @@ export default function LiveTutor() {
     turnCompleteRef.current = false;
     hadAudioInTurnRef.current = false;
     Speech.stop();
+    setError('');
     setStatus('idle');
-  }, [stopMic]);
+  }, [stopMic, clearResumeTimer]);
+
+  const armResumeTimer = useCallback(() => {
+    clearResumeTimer();
+    resumeTimerRef.current = setTimeout(() => {
+      resumeTimerRef.current = null;
+      if (statusRef.current !== 'listening') return;
+      void stopMic();
+      statusRef.current = 'paused';
+      setStatus('paused');
+      setMicState('silent');
+    }, TURN_RESUME_TIMEOUT_MS);
+  }, [clearResumeTimer, stopMic]);
+
+  useEffect(() => {
+    armResumeTimerRef.current = armResumeTimer;
+  }, [armResumeTimer]);
+
+  const resumeListening = useCallback(() => {
+    const socket = socketRef.current;
+    if (!socket || socket.readyState !== WebSocket.OPEN || statusRef.current !== 'paused') return;
+    setError('');
+    void startMic(socket).then(() => {
+      if (socketRef.current === socket) armResumeTimer();
+    }).catch((reason) => {
+      if (socketRef.current !== socket) return;
+      setError(redactSecretText(reason instanceof Error ? reason.message : 'Could not restart microphone.'));
+      statusRef.current = 'paused';
+      setStatus('paused');
+    });
+  }, [armResumeTimer, startMic]);
 
   useEffect(() => () => {
     if (setupTimerRef.current) clearTimeout(setupTimerRef.current);
+    setupTimerRef.current = null;
+    clearResumeTimer();
     activeRef.current = false;
     try { void stream.stop(); } catch { /* screen is closing */ }
     socketRef.current?.close();
+    socketRef.current = null;
+    cleanupPlaybackRef.current?.();
+    cleanupPlaybackRef.current = null;
     Speech.stop();
-  }, [stream]);
+  }, [stream, clearResumeTimer]);
 
   const begin = async () => {
     if (status === 'connecting' || status === 'listening' || status === 'speaking') return;
@@ -280,13 +311,16 @@ export default function LiveTutor() {
     statusRef.current = 'connecting';
     setStatus('connecting');
     setError('');
+    clearResumeTimer();
+    cleanupPlaybackRef.current?.();
+    cleanupPlaybackRef.current = null;
     try {
       if (!id) throw new Error('Select a PDF before starting the tutor.');
       const body = await (await apiFetch('/api/live/session', { method: 'POST', body: JSON.stringify({ document_id: id }) })).json();
       if (!body?.token || !body?.model) throw new Error('The backend returned an incomplete Gemini Live session.');
       setConnectHint('Session created. Opening live connection…');
       const modelName = String(body.model).startsWith('models/') ? String(body.model) : `models/${body.model}`;
-      responseRef.current = ''; responseAudioRef.current = []; pendingBytesRef.current = 0; audioQueueRef.current = []; playingQueueRef.current = false; pendingWritesRef.current = 0; writeChainRef.current = Promise.resolve(); lastFlushedTextLenRef.current = 0; turnCompleteRef.current = false; hadAudioInTurnRef.current = false; finishingRef.current = false; outputStartedRef.current = false; outputSampleRateRef.current = 24000;
+      responseRef.current = ''; responseAudioRef.current = []; pendingBytesRef.current = 0; pendingWritesRef.current = 0; writeChainRef.current = Promise.resolve(); lastFlushedTextLenRef.current = 0; turnCompleteRef.current = false; hadAudioInTurnRef.current = false; finishingRef.current = false; outputStartedRef.current = false; outputSampleRateRef.current = 24000;
       const socket = new WebSocket(`${LIVE_URL}?access_token=${encodeURIComponent(body.token)}`);
       socket.binaryType = 'arraybuffer';
       socketRef.current = socket;
@@ -303,9 +337,41 @@ export default function LiveTutor() {
         socket.send(JSON.stringify({ setup: { model: modelName, generationConfig: { responseModalities: ['AUDIO'] }, inputAudioTranscription: {}, outputAudioTranscription: {} } }));
       };
 
-      const completeTurnIfDone = () => {
+      let playlist: ReturnType<typeof createAudioPlaylist> | null = null;
+      let playlistSubscription: { remove: () => void } | null = null;
+      const segmentUris: string[] = [];
+      let segmentCount = 0;
+      let bufferedMs = 0;
+      let playlistStarted = false;
+      let playlistEnded = false;
+      let carryByte: number | null = null;
+
+      function resetPlayback() {
+        playlistSubscription?.remove();
+        playlistSubscription = null;
+        if (playlist) {
+          const target = playlist;
+          playlist = null;
+          try { target.pause(); } catch { /* already released */ }
+          try { target.clear(); } catch { /* already released */ }
+          try { target.destroy(); } catch { /* already released */ }
+          try { target.release(); } catch { /* already released */ }
+        }
+        for (const uri of segmentUris.splice(0)) {
+          void FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
+        }
+        segmentCount = 0;
+        bufferedMs = 0;
+        playlistStarted = false;
+        playlistEnded = false;
+        carryByte = null;
+      }
+      cleanupPlaybackRef.current = resetPlayback;
+
+      function completeTurnIfDone() {
         if (socketRef.current !== socket) return;
-        if (!turnCompleteRef.current || playingQueueRef.current || pendingWritesRef.current > 0 || audioQueueRef.current.length > 0 || finishingRef.current) return;
+        if (!turnCompleteRef.current || pendingWritesRef.current > 0 || pendingBytesRef.current > 0 || finishingRef.current) return;
+        if (segmentCount > 0 && (!playlistStarted || !playlistEnded)) return;
         finishingRef.current = true;
         void (async () => {
           const answer = responseRef.current.trim();
@@ -314,48 +380,100 @@ export default function LiveTutor() {
             await Speech.stop();
             await new Promise<void>((resolve) => Speech.speak(answer, { language: speechLocale, rate: 1.0, pitch: 1.0, onDone: () => resolve(), onStopped: () => resolve(), onError: () => resolve() }));
           }
-          cancelPlaybackRef.current = null;
           if (socketRef.current !== socket) return;
+          resetPlayback();
           if (answer) setMessages((previous) => [...previous, { role: 'assistant', text: answer }]);
           responseRef.current = ''; responseAudioRef.current = []; pendingBytesRef.current = 0; lastFlushedTextLenRef.current = 0; turnCompleteRef.current = false; hadAudioInTurnRef.current = false; finishingRef.current = false; outputStartedRef.current = false; setDraft('');
-          await startMic(socket).catch((reason) => {
+          await startMic(socket).then(() => {
+            if (socketRef.current === socket) armResumeTimer();
+          }).catch((reason) => {
             if (socketRef.current !== socket) return;
             setError(redactSecretText(reason instanceof Error ? reason.message : 'Could not restart microphone.'));
             statusRef.current = 'error';
             setStatus('error');
           });
         })();
+      }
+
+      const ensurePlaylist = () => {
+        if (playlist) return playlist;
+        const created = createAudioPlaylist({ sources: [], updateInterval: 100, loop: 'none' });
+        created.muted = false;
+        created.volume = 1.0;
+        playlist = created;
+        playlistSubscription = created.addListener('playlistStatusUpdate', (status) => {
+          if (socketRef.current !== socket || playlist !== created) return;
+          const playbackError = (status as { error?: string | { message?: string } }).error;
+          if (playbackError) {
+            const message = typeof playbackError === 'string' ? playbackError : playbackError.message;
+            setError(redactSecretText(message || 'Could not play tutor audio.'));
+            if (!playlistEnded) {
+              playlistEnded = true;
+              completeTurnIfDone();
+            }
+            return;
+          }
+          if (status.didJustFinish) {
+            playlistEnded = true;
+            // If the stream outran the player and audio is still waiting to be written, flush and resume the playlist.
+            if (pendingBytesRef.current > 0) flushPcmBatch();
+            else completeTurnIfDone();
+          }
+        });
+        return created;
       };
 
-      const drainAudioQueue = () => {
-        if (playingQueueRef.current || socketRef.current !== socket) return;
-        const next = audioQueueRef.current.shift();
-        if (!next) {
-          completeTurnIfDone();
-          return;
+      const startPlaylist = () => {
+        if (!playlist || playlistStarted) return;
+        playlistStarted = true;
+        const target = playlist;
+        void setPlaybackAudioMode().then(() => {
+          if (socketRef.current !== socket || playlist !== target) return;
+          target.play();
+        });
+      };
+
+      const addSegmentToPlaylist = (uri: string, bytes: number, rate: number) => {
+        const target = ensurePlaylist();
+        segmentUris.push(uri);
+        segmentCount += 1;
+        bufferedMs += (bytes / (rate * 2)) * 1000;
+        const wasEnded = playlistEnded;
+        playlistEnded = false;
+        target.add({ uri });
+        if (!playlistStarted) {
+          // Buffer a couple of seconds first so the playlist does not run dry mid-answer.
+          if (bufferedMs >= 2000 || turnCompleteRef.current) startPlaylist();
+        } else if (wasEnded) {
+          target.skipTo(segmentCount - 1);
+          target.play();
         }
-        playingQueueRef.current = true;
-        void (async () => {
-          try {
-            await setPlaybackAudioMode();
-            await playAudioPlayer(next.player, next.uri, (cancel) => { cancelPlaybackRef.current = cancel; });
-          } catch (playbackError) {
-            setError(playbackError instanceof Error ? playbackError.message : 'Could not play tutor audio.');
-          } finally {
-            cancelPlaybackRef.current = null;
-            playingQueueRef.current = false;
-            if (socketRef.current === socket) drainAudioQueue();
-          }
-        })();
       };
 
       const flushPcmBatch = () => {
         if (!responseAudioRef.current.length) return;
-        const chunks = responseAudioRef.current;
-        const rate = outputSampleRateRef.current;
+        let chunks = responseAudioRef.current;
         responseAudioRef.current = [];
         pendingBytesRef.current = 0;
         lastFlushedTextLenRef.current = responseRef.current.length;
+        // Keep 16-bit PCM sample alignment across segment boundaries.
+        if (carryByte !== null) {
+          const first = chunks[0];
+          const merged = new Uint8Array(first.length + 1);
+          merged[0] = carryByte;
+          merged.set(first, 1);
+          chunks = [merged, ...chunks.slice(1)];
+          carryByte = null;
+        }
+        let byteCount = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+        if (byteCount % 2 === 1) {
+          const lastChunk = chunks[chunks.length - 1];
+          carryByte = lastChunk[lastChunk.length - 1];
+          chunks = [...chunks.slice(0, -1), lastChunk.subarray(0, lastChunk.length - 1)];
+          byteCount -= 1;
+        }
+        if (!byteCount) return;
+        const rate = outputSampleRateRef.current;
         pendingWritesRef.current += 1;
         writeChainRef.current = writeChainRef.current
           .then(async () => {
@@ -364,12 +482,7 @@ export default function LiveTutor() {
               await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
               return;
             }
-            // Pre-create the AudioPlayer while any previous segment is still playing to eliminate gaps.
-            const player = createAudioPlayer({ uri });
-            player.muted = false;
-            player.volume = 1.0;
-            audioQueueRef.current.push({ uri, player });
-            drainAudioQueue();
+            addSegmentToPlaylist(uri, byteCount, rate);
           })
           .catch((err) => {
             setError(err instanceof Error ? err.message : 'Could not buffer tutor audio.');
@@ -382,6 +495,7 @@ export default function LiveTutor() {
       const handleMessage = (data: Record<string, any> | null) => {
         if (!data || socketRef.current !== socket) return;
         if (data.error) {
+          clearResumeTimer();
           const detail = typeof data.error.message === 'string' ? data.error.message : typeof data.error.status === 'string' ? data.error.status : 'Gemini rejected the live session setup.';
           setError(redactSecretText(detail));
           statusRef.current = 'error';
@@ -393,7 +507,9 @@ export default function LiveTutor() {
           if (setupTimerRef.current) clearTimeout(setupTimerRef.current);
           setupTimerRef.current = null;
           setConnectHint('Connected. Starting microphone…');
-          void startMic(socket).catch((reason) => {
+          void startMic(socket).then(() => {
+            if (socketRef.current === socket) armResumeTimer();
+          }).catch((reason) => {
             if (socketRef.current !== socket) return;
             setError(redactSecretText(reason instanceof Error ? reason.message : 'Could not start microphone.'));
             statusRef.current = 'error';
@@ -404,6 +520,7 @@ export default function LiveTutor() {
         }
         const server = data.serverContent;
         if (!server) return;
+        clearResumeTimer();
         if (server.inputTranscription?.text) {
           transcriptRef.current += server.inputTranscription.text;
           setDraft(transcriptRef.current);
@@ -423,16 +540,16 @@ export default function LiveTutor() {
             outputStartedRef.current = true;
             setStatus('speaking');
             void stopMic();
-            void setPlaybackAudioMode();
           }
           const sampleRate = Number(part.inlineData?.mimeType?.match(/rate=(\d+)/)?.[1] || 24000);
           outputSampleRateRef.current = sampleRate;
           const bytes = fromBase64(encoded);
           responseAudioRef.current.push(bytes);
           pendingBytesRef.current += bytes.length;
-          // Only split mid-turn at a natural comma/sentence boundary so speech never pauses mid-phrase.
+          const minBytes = sampleRate * 2; // about 1 second of 16-bit mono PCM
+          const maxBytes = sampleRate * 5; // force a segment by about 2.5 seconds
           const pendingText = responseRef.current.slice(lastFlushedTextLenRef.current).trimEnd();
-          if (pendingBytesRef.current >= 96000 && /[,.;!?।]$/.test(pendingText)) {
+          if (pendingBytesRef.current >= minBytes && (pendingBytesRef.current >= maxBytes || /[,.;!?।]$/.test(pendingText))) {
             flushPcmBatch();
           }
         }
@@ -455,6 +572,7 @@ export default function LiveTutor() {
       };
       socket.onerror = () => {
         if (socketRef.current !== socket) return;
+        clearResumeTimer();
         setError('Could not connect to Gemini Live. Check the backend and Gemini Live access.');
         statusRef.current = 'error';
         setStatus('error');
@@ -463,9 +581,12 @@ export default function LiveTutor() {
         if (socketRef.current !== socket) return;
         if (setupTimerRef.current) clearTimeout(setupTimerRef.current);
         setupTimerRef.current = null;
+        clearResumeTimer();
         activeRef.current = false;
         void stopMic();
         socketRef.current = null;
+        cleanupPlaybackRef.current?.();
+        cleanupPlaybackRef.current = null;
         if (statusRef.current === 'idle') return;
         const reason = event.reason ? redactSecretText(event.reason) : '';
         setError((previous) => previous || (reason ? `Tutor connection closed (${event.code}): ${reason}` : `Tutor connection closed (${event.code}). Check Gemini Live access and reconnect.`));
@@ -473,6 +594,9 @@ export default function LiveTutor() {
         setStatus('error');
       };
     } catch (reason) {
+      clearResumeTimer();
+      cleanupPlaybackRef.current?.();
+      cleanupPlaybackRef.current = null;
       setError(redactSecretText(reason instanceof Error ? reason.message : 'Could not start the voice tutor.'));
       statusRef.current = 'error';
       setStatus('error');
@@ -482,6 +606,7 @@ export default function LiveTutor() {
   const finishSpeakingTurn = () => {
     const socket = socketRef.current;
     if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    clearResumeTimer();
     void stopMic();
     socket.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
     setStatus('speaking');
@@ -491,22 +616,38 @@ export default function LiveTutor() {
   const sendText = () => {
     const question = draft.trim(); const socket = socketRef.current;
     if (!question || !socket || socket.readyState !== WebSocket.OPEN) return;
+    clearResumeTimer();
+    setError('');
     void stopMic();
     setMessages((previous) => [...previous, { role: 'user', text: question }]); setDraft('');
     socket.send(JSON.stringify({ clientContent: { turns: [{ role: 'user', parts: [{ text: question }] }], turnComplete: true } }));
+  };
+
+  const saveAnswerToNotes = async (index: number, text: string) => {
+    if (!text.trim() || savingAnswerIndex !== null) return;
+    setSavingAnswerIndex(index);
+    setError('');
+    try {
+      await apiFetch('/api/notes', { method: 'POST', body: JSON.stringify({ title: voiceTutorNoteTitle(text), subject: 'Voice tutor', content: text, pinned: false }) });
+      setSavedAnswerIndexes((previous) => previous.includes(index) ? previous : [...previous, index]);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not save this answer to Notes.');
+    } finally {
+      setSavingAnswerIndex(null);
+    }
   };
 
   return <View style={[styles.page, { paddingTop: Math.max(insets.top, 16), paddingBottom: Math.max(insets.bottom, 14) }]}>
     <View style={styles.header}><Pressable onPress={() => { endSession(); router.canGoBack() ? router.back() : router.replace('/study-chat'); }} accessibilityRole="button"><Text style={styles.back}>{t('common.back')}</Text></Pressable><Text style={styles.heading}>{t('tutor.title')}</Text><View style={{ width: 48 }} /></View>
     <Text style={styles.subtitle}>{t('tutor.subtitle')}</Text>
     <ScrollView style={styles.thread} contentContainerStyle={styles.threadContent}>
-      {messages.map((message, index) => <View key={`${index}-${message.role}`} style={[styles.bubble, message.role === 'user' ? styles.userBubble : styles.assistantBubble]}>{message.role === 'assistant' ? <FormattedAnswer text={message.text} style={styles.message} /> : <Text style={[styles.message, styles.userMessage]}>{message.text}</Text>}</View>)}
+      {messages.map((message, index) => <View key={`${index}-${message.role}`} style={[styles.bubble, message.role === 'user' ? styles.userBubble : styles.assistantBubble]}>{message.role === 'assistant' ? <><FormattedAnswer text={message.text} style={styles.message} /><Pressable accessibilityRole="button" disabled={savedAnswerIndexes.includes(index) || savingAnswerIndex !== null} onPress={() => void saveAnswerToNotes(index, message.text)} style={[styles.saveNoteButton, savedAnswerIndexes.includes(index) && styles.saveNoteButtonSaved]}><Text style={styles.saveNoteText}>{savedAnswerIndexes.includes(index) ? t('common.savedToNotes') : savingAnswerIndex === index ? t('common.saving') : t('common.saveToNotes')}</Text></Pressable></> : <Text style={[styles.message, styles.userMessage]}>{message.text}</Text>}</View>)}
       {!!draft && <View style={styles.bubble}><FormattedAnswer text={draft} style={styles.message} /></View>}
       {messages.length === 0 && <Text style={styles.empty}>{t('tutor.empty')}</Text>}
     </ScrollView>
     {!!error && status !== 'error' && <Text style={styles.error}>{error}</Text>}
-    {status === 'idle' || status === 'error' ? <Pressable accessibilityRole="button" onPress={() => void begin()} style={styles.startButton}><Text style={styles.buttonText}>{status === 'error' ? t('tutor.reconnect') : t('tutor.start')}</Text></Pressable> : <View style={styles.activePanel}><View style={styles.statusLine}>{status === 'connecting' && <ActivityIndicator color="#0f766e" />}<Text style={styles.statusText}>{status === 'connecting' ? t('tutor.connecting') : status === 'speaking' ? t('tutor.speaking') : t('tutor.listening')}</Text></View><View style={styles.activeActions}>{status === 'listening' && <Pressable accessibilityRole="button" onPress={finishSpeakingTurn} style={styles.doneButton}><Text style={styles.doneText}>Done speaking</Text></Pressable>}<Pressable accessibilityRole="button" onPress={endSession} style={styles.endButton}><Text style={styles.endText}>{t('tutor.end')}</Text></Pressable></View></View>}
-    {status === 'listening' && <View style={styles.typeRow}><TextInput value={draft} onChangeText={setDraft} placeholder={t('tutor.typePlaceholder')} placeholderTextColor="#94a3b8" style={styles.input} onSubmitEditing={sendText} returnKeyType="send" /><Pressable accessibilityRole="button" onPress={sendText} style={styles.send}><Text style={styles.sendText}>{t('common.send')}</Text></Pressable></View>}
+    {status === 'idle' || status === 'error' ? <Pressable accessibilityRole="button" onPress={() => void begin()} style={styles.startButton}><Text style={styles.buttonText}>{status === 'error' ? t('tutor.reconnect') : t('tutor.start')}</Text></Pressable> : <View style={styles.activePanel}><View style={styles.statusLine}>{status === 'connecting' && <ActivityIndicator color="#0f766e" />}<Text style={styles.statusText}>{status === 'connecting' ? t('tutor.connecting') : status === 'speaking' ? t('tutor.speaking') : status === 'paused' ? t('tutor.paused') : t('tutor.listening')}</Text></View>{status === 'paused' && <Text style={styles.pausedHint}>{t('tutor.pausedHint')}</Text>}<View style={styles.activeActions}>{status === 'listening' && <Pressable accessibilityRole="button" onPress={finishSpeakingTurn} style={styles.doneButton}><Text style={styles.doneText}>Done speaking</Text></Pressable>}{status === 'paused' && <Pressable accessibilityRole="button" onPress={resumeListening} style={styles.doneButton}><Text style={styles.doneText}>{t('tutor.resumeListening')}</Text></Pressable>}<Pressable accessibilityRole="button" onPress={endSession} style={styles.endButton}><Text style={styles.endText}>{t('tutor.end')}</Text></Pressable></View></View>}
+    {(status === 'listening' || status === 'paused') && <View style={styles.typeRow}><TextInput value={draft} onChangeText={setDraft} placeholder={t('tutor.typePlaceholder')} placeholderTextColor="#94a3b8" style={styles.input} onSubmitEditing={sendText} returnKeyType="send" /><Pressable accessibilityRole="button" onPress={sendText} style={styles.send}><Text style={styles.sendText}>{t('common.send')}</Text></Pressable></View>}
     {(status === 'connecting' || status === 'listening' || status === 'speaking') && <View pointerEvents="none" accessibilityLiveRegion="polite" style={styles.liveOverlay}><View style={styles.liveCard}>{status === 'connecting' ? <ActivityIndicator size="large" color="#0e9f73" /> : <View style={styles.liveOrbWrap}><Animated.View style={[styles.pulseRing, { transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.3] }) }], opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.65, 0.16] }) }]} /><View style={[styles.liveIcon, status === 'speaking' && styles.liveIconSpeaking]}><Text style={styles.liveIconText}>{status === 'speaking' ? '✦' : '●'}</Text></View></View>}<Text style={styles.liveTitle}>{status === 'connecting' ? t('tutor.connecting') : status === 'speaking' ? t('tutor.speaking') : t('tutor.listening')}</Text><Text style={styles.liveHint}>{status === 'connecting' ? connectHint : status === 'speaking' ? t('tutor.speakingHint') : micState === 'silent' ? 'No mic audio detected yet — check permission or type below' : micState === 'hearing' ? 'Voice detected — tap Done speaking when finished' : t('tutor.askHint')}</Text>{status !== 'connecting' && <View style={styles.wave}>{[0, 1, 2, 3, 4, 5, 6].map((bar) => <Animated.View key={bar} style={[styles.waveBar, { height: 8 + ((bar * 7) % 13), opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1] }) }]} />)}</View>}</View></View>}
     {status === 'error' && <View pointerEvents="none" style={styles.errorOverlay}><View style={styles.errorCard}><Text style={styles.errorTitle}>{t('tutor.notConnected')}</Text><Text style={styles.errorMessage}>{error || 'The voice session ended before listening started. Tap reconnect to try again.'}</Text></View></View>}
   </View>;
@@ -514,5 +655,6 @@ export default function LiveTutor() {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: '#f5f7fb', paddingHorizontal: 18 }, header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, back: { color: '#0f766e', fontSize: 16, fontWeight: '700', width: 48 }, heading: { color: '#10231f', fontWeight: '800', fontSize: 20 }, subtitle: { color: '#64748b', lineHeight: 20, textAlign: 'center', marginTop: 12 }, thread: { flex: 1, marginTop: 16 }, threadContent: { gap: 10, paddingVertical: 8 }, bubble: { maxWidth: '88%', alignSelf: 'flex-start', padding: 13, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: '#e6ecef' }, userBubble: { alignSelf: 'flex-end', backgroundColor: '#0f766e', borderColor: '#0f766e' }, assistantBubble: { alignSelf: 'flex-start' }, message: { color: '#10231f', lineHeight: 21, fontSize: 14 }, userMessage: { color: '#fff' }, empty: { color: '#94a3b8', textAlign: 'center', marginTop: 40 }, error: { color: '#b91c1c', marginVertical: 8, lineHeight: 19 }, startButton: { minHeight: 54, borderRadius: 16, backgroundColor: '#0f766e', justifyContent: 'center', alignItems: 'center', marginTop: 10 }, buttonText: { color: '#fff', fontSize: 16, fontWeight: '800' }, activePanel: { borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: '#d9e9e6', padding: 13, marginTop: 10 }, statusLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }, statusText: { color: '#0f766e', fontWeight: '700' }, activeActions: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 16, marginTop: 6 }, doneButton: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10, backgroundColor: '#e5f5ee' }, doneText: { color: '#0f766e', fontWeight: '800', fontSize: 13 }, endButton: { alignItems: 'center', paddingVertical: 8, paddingHorizontal: 10 }, endText: { color: '#b91c1c', fontWeight: '700' }, typeRow: { flexDirection: 'row', gap: 8, marginTop: 9 }, input: { flex: 1, minHeight: 46, paddingHorizontal: 12, borderRadius: 13, backgroundColor: '#fff', borderColor: '#dce4e8', borderWidth: 1, color: '#10231f' }, send: { justifyContent: 'center', paddingHorizontal: 14, borderRadius: 13, backgroundColor: '#d9f1eb' }, sendText: { color: '#0f766e', fontWeight: '700' },
+  pausedHint: { color: '#64748b', fontSize: 12, lineHeight: 17, textAlign: 'center', marginTop: 5, marginBottom: 2 }, saveNoteButton: { alignSelf: 'flex-start', marginTop: 9, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 9, backgroundColor: '#eef6f3', borderWidth: 1, borderColor: '#d5e8df' }, saveNoteButtonSaved: { backgroundColor: '#e5f5ee', borderColor: '#8cd0b1' }, saveNoteText: { color: '#0f766e', fontSize: 11, fontWeight: '800' },
   liveOverlay: { ...StyleSheet.absoluteFill, justifyContent: 'center', alignItems: 'center' }, liveCard: { alignItems: 'center', width: '82%', maxWidth: 320, minHeight: 205, justifyContent: 'center', padding: 20, borderRadius: 28, backgroundColor: 'rgba(255,255,255,0.98)', borderWidth: 1, borderColor: '#d8e9e2', shadowColor: '#12372b', shadowOpacity: 0.16, shadowRadius: 22, shadowOffset: { width: 0, height: 8 }, elevation: 10 }, errorOverlay: { ...StyleSheet.absoluteFill, justifyContent: 'center', alignItems: 'center' }, errorCard: { width: '86%', maxWidth: 340, padding: 20, borderRadius: 22, backgroundColor: '#fff', borderWidth: 1, borderColor: '#f1d1d1', shadowColor: '#12372b', shadowOpacity: 0.14, shadowRadius: 20, shadowOffset: { width: 0, height: 8 }, elevation: 10 }, errorTitle: { color: '#9f3030', textAlign: 'center', fontSize: 17, fontWeight: '800' }, errorMessage: { color: '#7e4b4b', textAlign: 'center', fontSize: 12, lineHeight: 18, marginTop: 8 }, liveOrbWrap: { width: 86, height: 86, alignItems: 'center', justifyContent: 'center' }, pulseRing: { position: 'absolute', width: 86, height: 86, borderRadius: 43, backgroundColor: '#27b882' }, liveIcon: { width: 66, height: 66, borderRadius: 33, backgroundColor: '#0e9f73', alignItems: 'center', justifyContent: 'center', shadowColor: '#0b7958', shadowOpacity: 0.24, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 3 }, liveIconSpeaking: { backgroundColor: '#386fb5' }, liveIconText: { color: '#fff', fontSize: 21, fontWeight: '900' }, liveTitle: { color: '#19352a', fontSize: 17, fontWeight: '800', marginTop: 13 }, liveHint: { color: '#7d8b85', fontSize: 10, textAlign: 'center', marginTop: 4 }, wave: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 13, height: 22 }, waveBar: { width: 4, borderRadius: 3, backgroundColor: '#12a779' },
 });
