@@ -1,11 +1,47 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AudioLines, Camera, Check, Loader2, Square, Volume2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
 import { useApiQuery } from '@/lib/db';
 import type { DocumentRow, NoteRow } from '@/lib/types';
 import FormattedAnswer from '@/components/FormattedAnswer';
 
 type Source = { id: string; title: string; type: 'document' | 'note' };
+
+function detectSpeechLocale(text: string, fallbackLang?: string): string {
+  if (/[\u0980-\u09FF]/.test(text)) return 'bn-IN';
+  if (/[\u0900-\u097F]/.test(text)) return 'hi-IN';
+  if (fallbackLang === 'bn') return 'bn-IN';
+  if (fallbackLang === 'hi') return 'hi-IN';
+  return 'en-US';
+}
+
+function splitSpeechChunks(text: string, maxLen = 180): string[] {
+  const sentences = text
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(/(?<=[।.!?])\s+/)
+    .filter(Boolean);
+  const chunks: string[] = [];
+  let current = '';
+  for (const sentence of sentences) {
+    if ((current + ' ' + sentence).trim().length <= maxLen) {
+      current = (current + ' ' + sentence).trim();
+    } else {
+      if (current) chunks.push(current);
+      if (sentence.length <= maxLen) {
+        current = sentence;
+      } else {
+        for (let i = 0; i < sentence.length; i += maxLen) {
+          chunks.push(sentence.slice(i, i + maxLen));
+        }
+        current = '';
+      }
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
 
 async function postJson(path: string, body: unknown) {
   const response = await apiFetch(path, { method: 'POST', body: JSON.stringify(body) });
@@ -15,6 +51,7 @@ async function postJson(path: string, body: unknown) {
 }
 
 export default function AudioRecapPage() {
+  const { user } = useAuth();
   const { data: docs } = useApiQuery<DocumentRow>('documents', 'id,title,content', { column: 'created_at', ascending: false });
   const { data: notes } = useApiQuery<NoteRow>('notes', '*', { column: 'updated_at', ascending: false });
   const sources = useMemo<Source[]>(
@@ -32,12 +69,18 @@ export default function AudioRecapPage() {
   const [speaking, setSpeaking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const speechSessionRef = useRef(0);
+  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
 
   useEffect(() => {
     if (!sourceKey && sources[0]) setSourceKey(`${sources[0].type}:${sources[0].id}`);
   }, [sourceKey, sources]);
 
-  useEffect(() => () => { window.speechSynthesis?.cancel(); }, []);
+  useEffect(() => () => {
+    speechSessionRef.current += 1;
+    utteranceRef.current = null;
+    window.speechSynthesis?.cancel();
+  }, []);
 
   const runSummary = async () => {
     if (!source) return;
@@ -99,17 +142,62 @@ export default function AudioRecapPage() {
   const toggleSpeech = () => {
     if (!summary || !window.speechSynthesis) return;
     if (speaking) {
+      speechSessionRef.current += 1;
+      utteranceRef.current = null;
       window.speechSynthesis.cancel();
       setSpeaking(false);
       return;
     }
+    setError('');
+    const sessionId = ++speechSessionRef.current;
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(summary);
-    utterance.rate = 1.0;
-    utterance.onend = () => setSpeaking(false);
-    utterance.onerror = () => setSpeaking(false);
+
+    const locale = detectSpeechLocale(summary, user?.preferred_language);
+    const langPrefix = locale.split('-')[0];
+    const voices = window.speechSynthesis.getVoices();
+    const matchedVoice =
+      voices.find((v) => v.lang.toLowerCase() === locale.toLowerCase()) ||
+      voices.find((v) => v.lang.toLowerCase().startsWith(`${langPrefix}-`) || v.lang.toLowerCase() === langPrefix);
+
+    const chunks = splitSpeechChunks(summary);
+    if (!chunks.length) return;
+
     setSpeaking(true);
-    window.speechSynthesis.speak(utterance);
+    let index = 0;
+
+    const speakNext = () => {
+      if (speechSessionRef.current !== sessionId) return;
+      if (index >= chunks.length) {
+        utteranceRef.current = null;
+        setSpeaking(false);
+        return;
+      }
+      const utterance = new SpeechSynthesisUtterance(chunks[index++]);
+      utterance.lang = matchedVoice?.lang || locale;
+      if (matchedVoice) utterance.voice = matchedVoice;
+      utterance.rate = 1.0;
+      utterance.onend = () => {
+        if (speechSessionRef.current !== sessionId) return;
+        speakNext();
+      };
+      utterance.onerror = (event) => {
+        if (speechSessionRef.current !== sessionId) return;
+        if (event.error === 'interrupted' || event.error === 'canceled') return;
+        utteranceRef.current = null;
+        setSpeaking(false);
+        setError(
+          !matchedVoice && langPrefix !== 'en'
+            ? `Your browser does not have a ${langPrefix === 'bn' ? 'Bengali' : 'Hindi'} text-to-speech voice installed. Try the mobile app or install a ${langPrefix === 'bn' ? 'Bengali' : 'Hindi'} system voice.`
+            : 'Audio playback could not start in this browser.',
+        );
+      };
+      utteranceRef.current = utterance;
+      window.speechSynthesis.resume();
+      window.speechSynthesis.speak(utterance);
+    };
+
+    // Delay slightly after cancel() so Chromium does not cancel the newly queued utterance
+    window.setTimeout(speakNext, 60);
   };
 
   return (

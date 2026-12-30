@@ -55,7 +55,7 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
   const outputStartedRef = useRef(false);
   const playbackSourcesRef = useRef(new Set<AudioBufferSourceNode>());
   const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
-  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const processorRef = useRef<AudioNode | null>(null);
   const assistantTextRef = useRef('');
   const transcriptRef = useRef('');
   const sessionRef = useRef(false);
@@ -93,13 +93,57 @@ export default function VoiceTutorModal({ open, documentId, title, onClose }: { 
       return;
     }
     const source = context.createMediaStreamSource(stream);
-    const processor = context.createScriptProcessor(4096, 1, 1);
-    processor.onaudioprocess = (event) => {
+    const sendPcmChunk = (samples: Float32Array) => {
       const socket = socketRef.current;
       if (!sessionRef.current || !socket || socket.readyState !== WebSocket.OPEN) return;
-      const pcm = encodePcm(event.inputBuffer.getChannelData(0));
-      socket.send(JSON.stringify({ realtimeInput: { mediaChunks: [{ mimeType: 'audio/pcm;rate=16000', data: pcm }] } }));
+      const pcm = encodePcm(samples);
+      socket.send(JSON.stringify({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data: pcm } } }));
     };
+    let processor: AudioNode;
+    if (context.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+      const workletCode = `
+        class NoteLoopPcmProcessor extends AudioWorkletProcessor {
+          constructor() {
+            super();
+            this._buffer = new Float32Array(4096);
+            this._offset = 0;
+          }
+          process(inputs) {
+            const channel = inputs[0]?.[0];
+            if (!channel) return true;
+            for (let i = 0; i < channel.length; i++) {
+              this._buffer[this._offset++] = channel[i];
+              if (this._offset >= this._buffer.length) {
+                this.port.postMessage(this._buffer.slice(0));
+                this._offset = 0;
+              }
+            }
+            return true;
+          }
+        }
+        registerProcessor('noteloop-pcm-processor', NoteLoopPcmProcessor);
+      `;
+      const blobUrl = URL.createObjectURL(new Blob([workletCode], { type: 'application/javascript' }));
+      try {
+        await context.audioWorklet.addModule(blobUrl);
+      } finally {
+        URL.revokeObjectURL(blobUrl);
+      }
+      if (expectedSocket && socketRef.current !== expectedSocket) {
+        stream.getTracks().forEach((track) => track.stop());
+        if (context.state !== 'closed') await context.close();
+        return;
+      }
+      const workletNode = new AudioWorkletNode(context, 'noteloop-pcm-processor');
+      workletNode.port.onmessage = (event) => {
+        if (event.data instanceof Float32Array) sendPcmChunk(event.data);
+      };
+      processor = workletNode;
+    } else {
+      const legacyProcessor = context.createScriptProcessor(4096, 1, 1);
+      legacyProcessor.onaudioprocess = (event) => sendPcmChunk(event.inputBuffer.getChannelData(0));
+      processor = legacyProcessor;
+    }
     source.connect(processor); processor.connect(context.destination);
     streamRef.current = stream; contextRef.current = context; sourceRef.current = source; processorRef.current = processor;
     setStatus('listening');

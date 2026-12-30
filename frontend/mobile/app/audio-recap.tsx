@@ -1,5 +1,6 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { setAudioModeAsync } from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
 import * as Speech from 'expo-speech';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -8,6 +9,48 @@ import { useI18n } from '@/lib/i18n';
 import FormattedAnswer from '@/components/FormattedAnswer';
 
 type Source = { id: string; title: string; type: 'document' | 'note' };
+
+function detectSpeechLocale(text: string, fallbackLocale: string): string {
+  if (/[\u0980-\u09FF]/.test(text)) return 'bn-IN';
+  if (/[\u0900-\u097F]/.test(text)) return 'hi-IN';
+  if (/[A-Za-z]/.test(text)) return 'en-US';
+  return fallbackLocale;
+}
+
+function splitSpeechChunks(text: string, maxLen = 1500): string[] {
+  const cleaned = text
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/[#*_`>|~]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return [];
+  const sentences = cleaned.match(/[^.!?।\n]+[.!?।\n]*/g) ?? [cleaned];
+  const chunks: string[] = [];
+  let current = '';
+  for (const rawSentence of sentences) {
+    const sentence = rawSentence.trim();
+    if (!sentence) continue;
+    if (sentence.length > maxLen) {
+      if (current) {
+        chunks.push(current);
+        current = '';
+      }
+      for (let i = 0; i < sentence.length; i += maxLen) {
+        chunks.push(sentence.slice(i, i + maxLen));
+      }
+      continue;
+    }
+    const candidate = current ? `${current} ${sentence}` : sentence;
+    if (candidate.length > maxLen) {
+      if (current) chunks.push(current);
+      current = sentence;
+    } else {
+      current = candidate;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
 
 async function postJson(path: string, body: unknown) {
   const response = await apiFetch(path, { method: 'POST', body: JSON.stringify(body) });
@@ -25,6 +68,7 @@ export default function AudioRecap() {
   const [summary, setSummary] = useState('');
   const [saved, setSaved] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const speechSessionRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -55,18 +99,24 @@ export default function AudioRecap() {
   useFocusEffect(useCallback(() => {
     void load();
     return () => {
+      speechSessionRef.current += 1;
       void Speech.stop();
       setSpeaking(false);
     };
   }, [load]));
+
+  const stopSpeech = async () => {
+    speechSessionRef.current += 1;
+    await Speech.stop();
+    setSpeaking(false);
+  };
 
   const makeSummary = async () => {
     if (!source) return;
     setBusy(true);
     setError('');
     try {
-      await Speech.stop();
-      setSpeaking(false);
+      await stopSpeech();
       const payload = await postJson('/api/study/summary', { source_type: source.type, source_id: source.id });
       setRecapTitle(payload.title || source.title);
       setSummary(payload.summary);
@@ -83,8 +133,7 @@ export default function AudioRecap() {
     setBusy(true);
     setError('');
     try {
-      await Speech.stop();
-      setSpeaking(false);
+      await stopSpeech();
       const payload = await postJson('/api/study/summary-image', {
         image_base64: asset.base64,
         mime_type: asset.mimeType || 'image/jpeg',
@@ -135,21 +184,44 @@ export default function AudioRecap() {
 
   const toggleSpeech = async () => {
     if (speaking) {
-      await Speech.stop();
-      setSpeaking(false);
+      await stopSpeech();
       return;
     }
-    if (!summary.trim()) return;
+    const chunks = splitSpeechChunks(summary);
+    if (!chunks.length) return;
+    setError('');
+    const sessionId = speechSessionRef.current + 1;
+    speechSessionRef.current = sessionId;
     await Speech.stop();
+    if (speechSessionRef.current !== sessionId) return;
+    await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false, shouldRouteThroughEarpiece: false }).catch(() => undefined);
+    if (speechSessionRef.current !== sessionId) return;
+    const targetLocale = detectSpeechLocale(summary, speechLocale);
     setSpeaking(true);
-    Speech.speak(summary, {
-      language: speechLocale,
-      rate: 1.0,
-      pitch: 1.0,
-      onDone: () => setSpeaking(false),
-      onStopped: () => setSpeaking(false),
-      onError: () => setSpeaking(false),
-    });
+
+    const speakChunk = (index: number) => {
+      if (speechSessionRef.current !== sessionId) return;
+      if (index >= chunks.length) {
+        setSpeaking(false);
+        return;
+      }
+      Speech.speak(chunks[index], {
+        language: targetLocale,
+        rate: 1.0,
+        pitch: 1.0,
+        onDone: () => speakChunk(index + 1),
+        onStopped: () => {
+          if (speechSessionRef.current === sessionId) setSpeaking(false);
+        },
+        onError: () => {
+          if (speechSessionRef.current !== sessionId) return;
+          setSpeaking(false);
+          setError(`Speech playback failed for ${targetLocale}. Check your device Text-to-Speech voice settings.`);
+        },
+      });
+    };
+
+    speakChunk(0);
   };
 
   return (
