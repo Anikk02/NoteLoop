@@ -11,44 +11,98 @@ import {
   Sparkles,
   FileSearch,
   BrainCircuit,
+  LayoutDashboard,
+  Mic,
+  Layers3,
+  AudioLines,
+  CalendarPlus,
+  Camera,
 } from 'lucide-react';
 
 const FEATURES = [
   {
+    icon: LayoutDashboard,
+    title: 'Study dashboard',
+    description: 'See your documents, open tasks, notes, today’s classes, upcoming deadlines, and quick links to every tool in one place.',
+    tint: 'bg-slate-100 text-slate-600',
+    to: '/app',
+  },
+  {
     icon: MessageSquareText,
     title: 'Chat with your documents',
-    description: 'Upload any PDF and ask questions. NoteLoop finds the relevant passages and answers with sources from your own material.',
+    description: 'Upload a PDF and ask questions. NoteLoop finds the relevant passages and answers with sources from your own material.',
     tint: 'bg-sky-50 text-sky-600',
+    to: '/app/documents',
+  },
+  {
+    icon: Mic,
+    title: 'AI voice tutor',
+    description: 'Talk through your document with a live tutor. Hear spoken explanations, follow the transcript, and type whenever you prefer.',
+    tint: 'bg-emerald-50 text-emerald-600',
+    to: '/app/documents',
   },
   {
     icon: ClipboardCheck,
-    title: 'Essay grading rubric',
-    description: 'Grade essays against built-in IELTS and TOEFL rubrics — or add custom rubrics from your instructors.',
+    title: 'Essay & email grader',
+    description: 'Grade essays and emails against built-in IELTS, TOEFL, academic, and professional rubrics — or add custom rubrics from your instructors.',
     tint: 'bg-amber-50 text-amber-600',
+    to: '/app/essays',
   },
   {
     icon: ListTodo,
     title: 'Assignment planner',
-    description: 'Track deadlines, courses and priorities so nothing slips through the cracks.',
+    description: 'Track deadlines, courses, and priorities so nothing slips through the cracks.',
     tint: 'bg-brand-50 text-brand-600',
+    to: '/app/planner',
   },
   {
     icon: CalendarDays,
     title: 'Weekly timetable',
-    description: 'See all your lectures, labs and seminars at a glance, with today highlighted.',
+    description: 'See all your lectures, labs, and seminars at a glance, with today highlighted.',
     tint: 'bg-violet-50 text-violet-600',
+    to: '/app/timetable',
   },
   {
     icon: NotebookPen,
     title: 'Study notes',
-    description: 'Capture, pin and search your notes across every subject.',
+    description: 'Capture, pin, and search your notes across every subject — and save useful output from other tools directly into Notes.',
     tint: 'bg-rose-50 text-rose-600',
+    to: '/app/notes',
   },
   {
     icon: Calculator,
     title: 'GPA calculator',
-    description: 'Add your courses and grades to see your GPA update automatically.',
+    description: 'Add your courses and grades by semester to see your GPA and cumulative CGPA update automatically.',
     tint: 'bg-teal-50 text-teal-600',
+    to: '/app/gpa',
+  },
+  {
+    icon: Layers3,
+    title: 'Practice & focus',
+    description: 'Generate flashcards and quizzes from your documents or notes, then protect study time with a task-linked focus timer.',
+    tint: 'bg-indigo-50 text-indigo-600',
+    to: '/app/practice',
+  },
+  {
+    icon: AudioLines,
+    title: 'Audio recap',
+    description: 'Turn a document, note, or whiteboard photo into a short spoken summary you can play back and save to Notes.',
+    tint: 'bg-cyan-50 text-cyan-600',
+    to: '/app/audio-recap',
+  },
+  {
+    icon: CalendarPlus,
+    title: 'Syllabus to plan',
+    description: 'Turn a syllabus or class schedule into Planner tasks and Timetable classes in one step — no retyping required.',
+    tint: 'bg-fuchsia-50 text-fuchsia-600',
+    to: '/app/syllabus',
+  },
+  {
+    icon: Camera,
+    title: 'Snap to solve',
+    description: 'Photograph a problem, equation, diagram, or set of board notes and get a clear step-by-step explanation you can save to Notes.',
+    tint: 'bg-orange-50 text-orange-600',
+    to: '/app/snap-solve',
   },
 ];
 
@@ -90,7 +144,7 @@ export default function LandingPage() {
             Unlocking knowledge and empowering students with AI
           </h1>
           <p className="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-ink-500 animate-fade-up md:text-lg">
-            NoteLoop turns your study material into a conversation, grades your essays against real rubrics, and keeps your whole academic life organised — all in one place.
+            Chat with your PDFs by text or voice, revise with flashcards, quizzes, and audio recaps, turn photos and syllabi into plans, and keep every class, essay, and deadline organised — all in one place.
           </p>
           <div className="mt-8 flex flex-col items-center justify-center gap-3 animate-fade-up sm:flex-row">
             <Link
@@ -113,20 +167,24 @@ export default function LandingPage() {
       <section className="mx-auto max-w-6xl px-4 py-16 md:px-6">
         <h2 className="text-center font-display text-3xl font-bold text-ink-900">Everything a student needs</h2>
         <p className="mx-auto mt-3 max-w-xl text-center text-sm text-ink-500 md:text-base">
-          Six everyday tools, designed to work together around your studies.
+          Twelve everyday tools, designed to work together around your studies.
         </p>
         <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {FEATURES.map(({ icon: Icon, title, description, tint }) => (
-            <div
+          {FEATURES.map(({ icon: Icon, title, description, tint, to }) => (
+            <Link
               key={title}
-              className="group rounded-2xl border border-ink-100 bg-white p-6 shadow-card transition hover:-translate-y-1 hover:shadow-lift"
+              to={to}
+              className="group flex flex-col rounded-2xl border border-ink-100 bg-white p-6 shadow-card transition hover:-translate-y-1 hover:border-brand-200 hover:shadow-lift focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2"
             >
               <div className={`flex h-11 w-11 items-center justify-center rounded-xl ${tint}`}>
                 <Icon className="h-5 w-5" />
               </div>
-              <h3 className="mt-4 font-display text-lg font-semibold text-ink-900">{title}</h3>
+              <div className="mt-4 flex items-start justify-between gap-3">
+                <h3 className="font-display text-lg font-semibold text-ink-900">{title}</h3>
+                <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-ink-300 transition group-hover:translate-x-0.5 group-hover:text-brand-600" />
+              </div>
               <p className="mt-2 text-sm leading-relaxed text-ink-500">{description}</p>
-            </div>
+            </Link>
           ))}
         </div>
       </section>
@@ -157,7 +215,7 @@ export default function LandingPage() {
       <section className="mx-auto max-w-4xl px-4 py-14 text-center md:px-6 md:py-20">
         <h2 className="font-display text-2xl font-bold text-ink-900 sm:text-3xl">Ready to study smarter?</h2>
         <p className="mx-auto mt-3 max-w-lg text-sm text-ink-500 sm:text-base">
-          No sign-up needed — open the app and start with your first document.
+          Create an account to bring your documents, deadlines, notes, and revision tools together.
         </p>
         <Link
           to="/app"
