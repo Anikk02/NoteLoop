@@ -109,6 +109,21 @@ export function parseAnswerBlocks(text: string): Block[] {
   return blocks;
 }
 
+export function markdownToPlainText(text: string): string {
+  const blocks = parseAnswerBlocks(text);
+  return blocks
+    .flatMap((block) => {
+      if (block.kind === 'heading') return [cleanMathText(block.text)];
+      if (block.kind === 'paragraph') return [parseInlineRuns(block.text).map((run) => run.text).join('')];
+      return block.items.map((item, index) => {
+        const prefix = block.kind === 'ordered' ? `${(block.start ?? 1) + index}.` : '•';
+        return `${prefix} ${parseInlineRuns(item).map((run) => run.text).join('')}`;
+      });
+    })
+    .join('\n')
+    .trim();
+}
+
 function RichText({ text, style }: { text: string; style?: object }) {
   const runs = parseInlineRuns(text);
   return (

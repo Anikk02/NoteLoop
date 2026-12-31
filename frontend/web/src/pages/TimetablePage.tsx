@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { CalendarDays, Plus, Trash2, Loader2, MapPin } from 'lucide-react';
-import { useApiQuery, insertRow, deleteRow } from '@/lib/db';
+import { CalendarDays, Pencil, Plus, Trash2, Loader2, MapPin } from 'lucide-react';
+import { useApiQuery, insertRows, updateRow, deleteRow } from '@/lib/db';
 import { WEEK_DAYS, type ScheduleEventRow, type WeekDay } from '@/lib/types';
 import { formatTime } from '@/lib/utils';
 import Modal from '@/components/Modal';
@@ -8,6 +8,8 @@ import EmptyState from '@/components/EmptyState';
 import ConfirmDialog from '@/components/ConfirmDialog';
 
 const COLORS = ['emerald', 'sky', 'violet', 'amber', 'rose'] as const;
+const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+type ClassDay = WeekDay | 'all';
 
 const EVENT_STYLES: Record<string, string> = {
   emerald: 'border-l-emerald-500 bg-emerald-50/60 hover:bg-emerald-50',
@@ -25,7 +27,7 @@ export default function TimetablePage() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [title, setTitle] = useState('');
-  const [day, setDay] = useState<WeekDay>('Monday');
+  const [day, setDay] = useState<ClassDay>('Monday');
   const [start, setStart] = useState('09:00');
   const [end, setEnd] = useState('10:00');
   const [location, setLocation] = useState('');
@@ -33,27 +35,71 @@ export default function TimetablePage() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ScheduleEventRow | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   const todayName = WEEK_DAYS[(new Date().getDay() + 6) % 7];
 
+  const openAdd = () => {
+    setEditingId(null);
+    setSaveError(null);
+    setModalOpen(true);
+  };
+
+  const openEdit = (event: ScheduleEventRow) => {
+    setEditingId(event.id);
+    setTitle(event.title);
+    setDay(event.day);
+    setStart(event.start_time.slice(0, 5));
+    setEnd(event.end_time.slice(0, 5));
+    setLocation(event.location ?? '');
+    setColor(event.color || 'emerald');
+    setSaveError(null);
+    setModalOpen(true);
+  };
+
+  const closeForm = () => {
+    setModalOpen(false);
+    setEditingId(null);
+  };
+
   const handleAdd = async () => {
     if (!title.trim()) return;
+    if (!TIME_PATTERN.test(start) || !TIME_PATTERN.test(end)) {
+      setSaveError('Use valid 24-hour times.');
+      return;
+    }
+    if (start === end) {
+      setSaveError('End time must be different from start time.');
+      return;
+    }
     setSaving(true);
     setSaveError(null);
-    const { error } = await insertRow('schedule_events', {
+    const payload = {
       title: title.trim(),
-      day,
       start_time: start,
       end_time: end,
       location: location.trim(),
       color,
-    });
+    };
+    let error: string | null;
+    if (editingId) {
+      error = await updateRow('schedule_events', editingId, {
+        ...payload,
+        day: day === 'all' ? 'Monday' : day,
+      });
+    } else {
+      const days = day === 'all' ? WEEK_DAYS : [day];
+      ({ error } = await insertRows(
+        'schedule_events',
+        days.map((d) => ({ ...payload, day: d }))
+      ));
+    }
     setSaving(false);
     if (error) {
       setSaveError(error);
       return;
     }
-    setModalOpen(false);
+    closeForm();
     setTitle('');
     setLocation('');
     await refetch();
@@ -71,7 +117,7 @@ export default function TimetablePage() {
           {events?.length ?? 0} classes this week · today is <span className="font-semibold text-ink-800">{todayName}</span>
         </p>
         <button
-          onClick={() => setModalOpen(true)}
+          onClick={openAdd}
           className="flex items-center gap-2 rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700 active:scale-[0.98]"
         >
           <Plus className="h-4 w-4" /> Add class
@@ -88,7 +134,7 @@ export default function TimetablePage() {
           title="Your timetable is empty"
           message="Add your lectures, labs and seminars to see your whole week at a glance."
           actionLabel="Add your first class"
-          onAction={() => setModalOpen(true)}
+          onAction={openAdd}
         />
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
@@ -119,13 +165,22 @@ export default function TimetablePage() {
                     >
                       <div className="flex items-start justify-between gap-1">
                         <p className="text-xs font-semibold leading-snug text-ink-900">{ev.title}</p>
-                        <button
-                          onClick={() => setDeleteTarget(ev)}
-                          className="rounded p-0.5 text-ink-400 opacity-80 transition hover:text-red-500 md:opacity-0 md:group-hover:opacity-100"
-                          aria-label={`Delete ${ev.title}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          <button
+                            onClick={() => openEdit(ev)}
+                            className="rounded p-0.5 text-ink-400 opacity-80 transition hover:text-brand-600 md:opacity-0 md:group-hover:opacity-100"
+                            aria-label={`Edit ${ev.title}`}
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            onClick={() => setDeleteTarget(ev)}
+                            className="rounded p-0.5 text-ink-400 opacity-80 transition hover:text-red-500 md:opacity-0 md:group-hover:opacity-100"
+                            aria-label={`Delete ${ev.title}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
                       <p className="mt-1 text-[11px] text-ink-600">
                         {formatTime(ev.start_time)} – {formatTime(ev.end_time)}
@@ -144,7 +199,7 @@ export default function TimetablePage() {
         </div>
       )}
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Add class">
+      <Modal open={modalOpen} onClose={closeForm} title={editingId ? 'Edit class' : 'Add class'}>
         <div className="space-y-4">
           <div>
             <label className="label-base" htmlFor="event-title">Class name</label>
@@ -153,11 +208,15 @@ export default function TimetablePage() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="label-base" htmlFor="event-day">Day</label>
-              <select id="event-day" value={day} onChange={(e) => setDay(e.target.value as WeekDay)} className="input-base">
+              <select id="event-day" value={day} onChange={(e) => setDay(e.target.value as ClassDay)} className="input-base">
+                {!editingId && <option value="all">All days (Mon–Sun)</option>}
                 {WEEK_DAYS.map((d) => (
                   <option key={d} value={d}>{d}</option>
                 ))}
               </select>
+              {!editingId && day === 'all' && (
+                <p className="mt-1 text-xs text-ink-500">Adds the same class to every day of the week.</p>
+              )}
             </div>
             <div>
               <label className="label-base" htmlFor="event-color">Color</label>
@@ -194,7 +253,7 @@ export default function TimetablePage() {
             disabled={!title.trim() || saving}
             className="w-full rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-700 disabled:opacity-40"
           >
-            {saving ? 'Saving…' : 'Add class'}
+            {saving ? 'Saving…' : editingId ? 'Save changes' : 'Add class'}
           </button>
         </div>
       </Modal>

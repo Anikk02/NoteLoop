@@ -40,6 +40,14 @@ export async function insertRow<T extends Record<string, unknown>>(
   return { data: rows, error: error ? error.message : null };
 }
 
+export async function insertRows<T extends Record<string, unknown>>(
+  table: string,
+  rows: T[]
+): Promise<{ data: Record<string, unknown>[] | null; error: string | null }> {
+  const { data, error } = await api.from(table).insert(rows).select();
+  return { data, error: error ? error.message : null };
+}
+
 export async function updateRow(
   table: string,
   id: string,

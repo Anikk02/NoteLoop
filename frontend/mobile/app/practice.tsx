@@ -4,6 +4,7 @@ import * as Speech from 'expo-speech';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { apiFetch } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
+import { speakInLocale } from '@/lib/speech';
 
 type Source = { id: string; title: string; type: 'document' | 'note' };
 type Card = { id: string; front: string; back: string; due_at: string; interval_days: number };
@@ -71,9 +72,9 @@ export default function Practice() {
     const announcement = sessionType === 'focus'
       ? t('practice.focusComplete')
       : t('practice.breakComplete');
-    void Speech.stop().then(() => Speech.speak(announcement, { language: speechLocale, rate: 1.0, pitch: 1.0 }));
+    void Speech.stop().then(() => speakInLocale(announcement, speechLocale, { rate: 1.0, pitch: 1.0 }));
     void postJson('/api/study/sessions', { task_id: sessionType === 'focus' ? taskId || null : null, duration_seconds: minutes * 60, session_type: sessionType, started_at: startedAt.current, completed_at: new Date().toISOString() }).then(async () => { const response = await apiFetch('/api/focus_sessions?order_by=completed_at%3Adesc'); setFocusSessions(await response.json()); }).catch((reason) => setError(reason.message));
-  }, [minutes, remaining, running, sessionType, taskId]);
+  }, [minutes, remaining, running, sessionType, speechLocale, t, taskId]);
 
   const generateCards = async () => { if (!source) return; setBusy(true); setError(''); try { setCards(await postJson('/api/study/flashcards', { source_type: source.type, source_id: source.id, count: 12 })); setCardIndex(0); setFlipped(false); } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not create flashcards.'); } finally { setBusy(false); } };
   const review = async (rating: number) => { const card = dueCards[cardIndex]; if (!card) return; try { const updated = await postJson(`/api/study/flashcards/${card.id}/review`, { rating }); setCards((previous) => previous.map((item) => item.id === card.id ? updated : item)); setCardIndex((value) => Math.min(value, Math.max(0, dueCards.length - 2))); setFlipped(false); } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save review.'); } };
