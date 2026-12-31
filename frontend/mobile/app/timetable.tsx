@@ -38,7 +38,16 @@ export default function Timetable() {
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
-    try { const loaded = await (await apiFetch('/api/schedule_events?order_by=start_time%3Aasc')).json() as Event[]; setEvents(loaded); try { const tasks = await (await apiFetch('/api/tasks')).json(); await syncReminders(tasks, loaded); } catch { /* keep timetable available without reminders */ } }
+    try {
+      const loaded = await (await apiFetch('/api/schedule_events?order_by=start_time%3Aasc')).json() as Event[];
+      setEvents(loaded);
+      void (async () => {
+        try {
+          const tasks = await (await apiFetch('/api/tasks?fields=id,title,course,reminder_at,done')).json();
+          await syncReminders(tasks, loaded);
+        } catch { /* keep timetable available without reminders */ }
+      })();
+    }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not load your timetable.'); }
     finally { setLoading(false); }
   }, []);
@@ -64,20 +73,29 @@ export default function Timetable() {
         if (!response.ok) { const payload = await response.json().catch(() => null); throw new Error(payload?.detail || 'Could not save this class.'); }
         const [updated] = await response.json() as Event[];
         if (!updated) throw new Error('Could not save this class.');
-        await scheduleClassReminder(updated); setDay(updated.day as Day);
+        setEvents((current) => current.map((item) => item.id === updated.id ? updated : item));
+        setDay(updated.day as Day);
+        void scheduleClassReminder(updated).catch(() => undefined);
       } else {
         const targetDays = classDay === 'ALL' ? DAYS : [classDay];
         const response = await apiFetch('/api/schedule_events', { method: 'POST', body: JSON.stringify(targetDays.map((targetDay) => ({ ...base, day: targetDay }))) });
         if (!response.ok) { const payload = await response.json().catch(() => null); throw new Error(payload?.detail || 'Could not save this class.'); }
         const created = await response.json() as Event[];
-        for (const event of created) await scheduleClassReminder(event);
+        setEvents((current) => [...current, ...created]);
         if (classDay !== 'ALL') setDay(classDay);
+        void Promise.all(created.map((event) => scheduleClassReminder(event))).catch(() => undefined);
       }
-      setModalOpen(false); reset(); await load();
+      setModalOpen(false); reset();
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save this class.'); }
     finally { setSaving(false); }
   };
-  const remove = async (event: Event) => { try { await apiFetch(`/api/schedule_events?id=${encodeURIComponent(event.id)}`, { method: 'DELETE' }); await cancelEntityReminder('class', event.id); await load(); } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not remove class.'); } };
+  const remove = async (event: Event) => {
+    try {
+      await apiFetch(`/api/schedule_events?id=${encodeURIComponent(event.id)}`, { method: 'DELETE' });
+      setEvents((current) => current.filter((item) => item.id !== event.id));
+      void cancelEntityReminder('class', event.id).catch(() => undefined);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not remove class.'); }
+  };
 
   return <View style={styles.page}>
     <ScrollView contentContainerStyle={styles.content}>
