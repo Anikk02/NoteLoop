@@ -34,7 +34,19 @@ export default function GpaPage() {
   const programCourses = (courses ?? []).filter(c => c.program_id === programId);
   const gpa = useMemo(() => computeGpa(programCourses, country), [courses, country, programId]);
   const totalCredits = useMemo(() => programCourses.reduce((s, c) => s + c.credits, 0), [courses, programId]);
-  const semesters = useMemo(() => [...new Set(programCourses.map(c => c.semester || 'Semester 1'))].map((semester) => ({ semester, gpa: computeGpa(programCourses, country, semester) })), [courses, country, programId]);
+  const semesters = useMemo(() => {
+    const groups = new Map<string, GpaCourseRow[]>();
+    for (const course of programCourses) {
+      const key = course.semester || 'Semester 1';
+      groups.set(key, [...(groups.get(key) ?? []), course]);
+    }
+    return [...groups.entries()].map(([semester, semesterCourses]) => ({
+      semester,
+      courses: semesterCourses,
+      credits: semesterCourses.reduce((sum, course) => sum + Number(course.credits), 0),
+      gpa: computeGpa(programCourses, country, semester),
+    }));
+  }, [courses, country, programId]);
 
   const scale = country === 'IN' ? 10 : 4;
   const normalizedGpa = gpa / scale;
@@ -133,43 +145,61 @@ export default function GpaPage() {
               </div>
             ))}
           </div>
-          <div className="hidden overflow-x-auto rounded-2xl border border-ink-100 bg-white shadow-card md:block">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-ink-100 text-left text-xs uppercase tracking-wide text-ink-500">
-                  <th className="px-5 py-3 font-semibold">Semester</th>
-                  <th className="px-5 py-3 font-semibold">Course</th>
-                  <th className="px-5 py-3 font-semibold">Credits</th>
-                  <th className="px-5 py-3 font-semibold">Grade</th>
-                  <th className="px-5 py-3 font-semibold">Points</th>
-                  <th className="px-5 py-3" />
-                </tr>
-              </thead>
-              <tbody>
-                {programCourses.map((c) => (
-                  <tr key={c.id} className="group border-b border-ink-50 transition last:border-0 hover:bg-ink-50/60">
-                    <td className="px-5 py-3.5 text-ink-600">{c.semester || 'Semester 1'}</td>
-                    <td className="px-5 py-3.5 font-medium text-ink-900">{c.name}</td>
-                    <td className="px-5 py-3.5 text-ink-600">{c.credits}</td>
-                    <td className="px-5 py-3.5">
-                      <span className="rounded-full bg-ink-100 px-2.5 py-1 text-xs font-semibold text-ink-700">{c.letter_grade}</span>
-                    </td>
-                    <td className="px-5 py-3.5 tabular-nums text-ink-600">
-                      {(COUNTRY_GRADE_POINTS[(c.country as 'US' | 'IN') || 'US'][c.letter_grade] ?? 0).toFixed(1)}
-                    </td>
-                    <td className="px-5 py-3.5 text-right">
-                      <button
-                        onClick={() => setDeleteTarget(c)}
-                        className="rounded-lg p-1.5 text-ink-300 opacity-0 transition hover:bg-red-50 hover:text-red-500 group-hover:opacity-100"
-                        aria-label={`Delete ${c.name}`}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="hidden space-y-4 md:block">
+            {semesters.map((group) => (
+              <section key={group.semester} className="overflow-hidden rounded-2xl border border-ink-100 bg-white shadow-card">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-100 px-5 py-4">
+                  <div>
+                    <h3 className="text-sm font-bold text-ink-900">{group.semester}</h3>
+                    <p className="mt-0.5 text-xs text-ink-500">
+                      {group.courses.length} {group.courses.length === 1 ? 'course' : 'courses'} · {group.credits} credits
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-ink-400">Semester GPA</p>
+                    <p className="text-lg font-bold text-ink-900 tabular-nums">
+                      {group.gpa.toFixed(2)} <span className="text-xs font-medium text-ink-400">/ {country === 'IN' ? '10' : '4'}</span>
+                    </p>
+                  </div>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-ink-100 text-left text-xs uppercase tracking-wide text-ink-500">
+                        <th className="px-5 py-3 font-semibold">Course</th>
+                        <th className="px-5 py-3 font-semibold">Credits</th>
+                        <th className="px-5 py-3 font-semibold">Grade</th>
+                        <th className="px-5 py-3 font-semibold">Points</th>
+                        <th className="px-5 py-3" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {group.courses.map((c) => (
+                        <tr key={c.id} className="group border-b border-ink-50 transition last:border-0 hover:bg-ink-50/60">
+                          <td className="px-5 py-3.5 font-medium text-ink-900">{c.name}</td>
+                          <td className="px-5 py-3.5 text-ink-600">{c.credits}</td>
+                          <td className="px-5 py-3.5">
+                            <span className="rounded-full bg-ink-100 px-2.5 py-1 text-xs font-semibold text-ink-700">{c.letter_grade}</span>
+                          </td>
+                          <td className="px-5 py-3.5 tabular-nums text-ink-600">
+                            {(COUNTRY_GRADE_POINTS[(c.country as 'US' | 'IN') || 'US'][c.letter_grade] ?? 0).toFixed(1)}
+                          </td>
+                          <td className="px-5 py-3.5 text-right">
+                            <button
+                              onClick={() => setDeleteTarget(c)}
+                              className="rounded-lg p-1.5 text-ink-300 transition hover:bg-red-50 hover:text-red-500"
+                              aria-label={`Delete ${c.name}`}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            ))}
           </div>
         </>
       )}
