@@ -52,7 +52,7 @@ export default function Syllabus() {
     setLoading(true);
     setError('');
     try {
-      const docs = await (await apiFetch('/api/documents?order_by=created_at%3Adesc')).json();
+      const docs = await (await apiFetch('/api/documents?fields=id,title&order_by=created_at%3Adesc')).json();
       const list = (Array.isArray(docs) ? docs : []) as DocumentItem[];
       setDocuments(list);
       setSelectedDoc((current) => list.find((item) => item.id === current?.id) ?? list[0] ?? null);
@@ -105,14 +105,14 @@ export default function Syllabus() {
       setError('Allow camera access in Profile → App permissions to scan a whiteboard or syllabus photo.');
       return;
     }
-    const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.7, base64: true });
+    const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.55, base64: true });
     if (result.canceled) return;
     await parseSyllabusAsset(result.assets[0]);
   };
 
   const pickPhoto = async () => {
     setError('');
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.7, base64: true });
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.55, base64: true });
     if (result.canceled) return;
     await parseSyllabusAsset(result.assets[0]);
   };

@@ -36,8 +36,8 @@ export default function Home() {
   const loadSummary = useCallback(async () => {
     try {
       const [documentsResponse, tasksResponse] = await Promise.all([
-        apiFetch('/api/documents?include_count=true&order_by=created_at%3Adesc'),
-        apiFetch('/api/tasks'),
+        apiFetch('/api/documents?include_count=true&limit=1&fields=id,title&order_by=created_at%3Adesc'),
+        apiFetch('/api/tasks?fields=id,done'),
       ]);
       const documentsPayload = await documentsResponse.json();
       const documents = Array.isArray(documentsPayload) ? documentsPayload : documentsPayload.rows ?? [];

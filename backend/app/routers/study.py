@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..dependencies import get_db
+from ..gemini_client import get_gemini_client
 from ..language import language_instruction
 from ..models import Document, Flashcard, FocusSession, Note, Task, User
 from ..security import get_current_user
@@ -68,15 +69,15 @@ async def generate(prompt: str, *, image: dict[str, str] | None = None) -> str:
         parts.append({"inline_data": {"mime_type": image["mime_type"], "data": image["data"]}})
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{settings.gemini_model}:generateContent"
     try:
-        async with httpx.AsyncClient(timeout=90) as client:
-            response = await client.post(url, headers={"x-goog-api-key": settings.gemini_api_key}, json={"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json"}})
-            response.raise_for_status()
-            payload = response.json()
-            candidates = payload.get("candidates") or []
-            output = "".join(part.get("text", "") for part in (candidates[0].get("content", {}).get("parts", []) if candidates else []) if isinstance(part, dict))
-            if not output.strip():
-                raise ValueError("Empty response")
-            return output
+        client = get_gemini_client()
+        response = await client.post(url, headers={"x-goog-api-key": settings.gemini_api_key}, json={"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json"}})
+        response.raise_for_status()
+        payload = response.json()
+        candidates = payload.get("candidates") or []
+        output = "".join(part.get("text", "") for part in (candidates[0].get("content", {}).get("parts", []) if candidates else []) if isinstance(part, dict))
+        if not output.strip():
+            raise ValueError("Empty response")
+        return output
     except httpx.HTTPStatusError as exc:
         logger.warning("Gemini study request returned HTTP %s", exc.response.status_code)
         raise HTTPException(502, "Gemini could not complete this study request. Check backend model access.") from None

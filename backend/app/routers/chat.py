@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from ..config import settings
 from ..dependencies import get_db
+from ..gemini_client import get_gemini_client
 from ..language import language_instruction
 from ..models import ChatMessage, Document, User
 from ..schemas import ChatRequest
@@ -22,24 +23,24 @@ async def chat(body: ChatRequest, db: Session = Depends(get_db), user: User = De
     prompt = f"Answer the user's question using only the supplied study document. If it doesn't contain the answer, say so. Reply in plain text only: no JSON, metadata, source excerpts, or labels. Keep explanations concise and use organized bullets or numbered steps only when helpful. {language_instruction(user.preferred_language)}\n\nDOCUMENT:\n{document.content[:90000]}\n\nQUESTION:\n{body.question}"
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{settings.gemini_model}:generateContent"
     try:
-        async with httpx.AsyncClient(timeout=60) as client:
-            response = await client.post(
-                url,
-                headers={"x-goog-api-key": settings.gemini_api_key},
-                json={"contents": [{"parts": [{"text": prompt}]}]},
-            )
-            response.raise_for_status()
-            payload = response.json()
-            candidates = payload.get("candidates") or []
-            parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
-            result = "".join(
-                part.get("text", "")
-                for part in parts
-                if isinstance(part, dict) and not part.get("thought", False)
-            ).strip()
-            if not result:
-                logger.warning("Gemini returned no visible text (finish reason: %s)", candidates[0].get("finishReason") if candidates else "no candidates")
-                raise ValueError("Gemini returned an empty answer")
+        client = get_gemini_client()
+        response = await client.post(
+            url,
+            headers={"x-goog-api-key": settings.gemini_api_key},
+            json={"contents": [{"parts": [{"text": prompt}]}]},
+        )
+        response.raise_for_status()
+        payload = response.json()
+        candidates = payload.get("candidates") or []
+        parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
+        result = "".join(
+            part.get("text", "")
+            for part in parts
+            if isinstance(part, dict) and not part.get("thought", False)
+        ).strip()
+        if not result:
+            logger.warning("Gemini returned no visible text (finish reason: %s)", candidates[0].get("finishReason") if candidates else "no candidates")
+            raise ValueError("Gemini returned an empty answer")
     except httpx.HTTPStatusError as exc:
         logger.warning("Gemini API returned HTTP %s", exc.response.status_code)
         raise HTTPException(502, "Gemini could not complete this request. Check the backend configuration.") from None

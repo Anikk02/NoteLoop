@@ -78,8 +78,8 @@ export default function AudioRecap() {
     setError('');
     try {
       const [docsRes, notesRes] = await Promise.all([
-        apiFetch('/api/documents?order_by=created_at%3Adesc'),
-        apiFetch('/api/notes?order_by=updated_at%3Adesc'),
+        apiFetch('/api/documents?fields=id,title&order_by=created_at%3Adesc'),
+        apiFetch('/api/notes?fields=id,title&order_by=updated_at%3Adesc'),
       ]);
       const docs = await docsRes.json();
       const notes = await notesRes.json();
@@ -155,14 +155,14 @@ export default function AudioRecap() {
       setError('Allow camera access in Profile → App permissions to scan a whiteboard or notes photo.');
       return;
     }
-    const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.7, base64: true });
+    const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.55, base64: true });
     if (result.canceled) return;
     await summarizeAsset(result.assets[0]);
   };
 
   const pickPhoto = async () => {
     setError('');
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.7, base64: true });
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.55, base64: true });
     if (result.canceled) return;
     await summarizeAsset(result.assets[0]);
   };

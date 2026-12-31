@@ -26,7 +26,7 @@ class Document(Base):
 
 class ChatMessage(Base):
     __tablename__ = "chat_messages"
-    id: Mapped[str] = uuid_pk(); document_id: Mapped[str] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE")); role: Mapped[str] = mapped_column(String(16)); content: Mapped[str] = mapped_column(Text); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    id: Mapped[str] = uuid_pk(); document_id: Mapped[str] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True); role: Mapped[str] = mapped_column(String(16)); content: Mapped[str] = mapped_column(Text); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 class Rubric(Base):
     __tablename__ = "rubrics"

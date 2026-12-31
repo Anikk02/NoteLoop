@@ -48,7 +48,7 @@ export default function TextChat() {
     setLoading(true); setError('');
     try {
       const [docResponse, messageResponse] = await Promise.all([
-        apiFetch(`/api/documents?id=${encodeURIComponent(id)}`),
+        apiFetch(`/api/documents?id=${encodeURIComponent(id)}&fields=id,title,filename`),
         apiFetch(`/api/chat_messages?document_id=${encodeURIComponent(id)}&order_by=created_at%3Aasc`),
       ]);
       const documents = await docResponse.json();

@@ -33,6 +33,36 @@ function redactCredentialText(message: string) {
     .replace(/\b(?:GEMINI|GOOGLE)_API_KEY\s*[:=]\s*\S+/gi, '[redacted API key]');
 }
 
+async function compressImageFile(file: File): Promise<File> {
+  if (file.size <= 1_200_000) return file;
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Could not read image file.'));
+    reader.readAsDataURL(file);
+  });
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('Could not decode image file.'));
+    image.src = dataUrl;
+  });
+  const maxDim = 1800;
+  const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+  const width = Math.max(1, Math.round(img.width * scale));
+  const height = Math.max(1, Math.round(img.height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return file;
+  ctx.drawImage(img, 0, 0, width, height);
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.8));
+  if (!blob || blob.size >= file.size) return file;
+  const baseName = file.name.replace(/\.[^.]+$/, '') || 'document';
+  return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' });
+}
+
 export default function DocumentsPage() {
   const { data: documents, loading, refetch } = useApiQuery<DocumentRow>(
     'documents',
@@ -86,8 +116,12 @@ export default function DocumentsPage() {
       if (!file) return;
       setUploadError(null);
 
-      if (!file.name.toLowerCase().endsWith('.pdf')) {
-        setUploadError('Only PDF files are supported right now.');
+      const lower = file.name.toLowerCase();
+      const isPdf = lower.endsWith('.pdf') || file.type === 'application/pdf';
+      const isDocx = lower.endsWith('.docx') || file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      const isImage = /\.(jpe?g|png|webp)$/i.test(lower) || ['image/jpeg', 'image/png', 'image/webp'].includes(file.type);
+      if (!isPdf && !isDocx && !isImage) {
+        setUploadError('Only PDF, Word (.docx), and JPG/PNG/WebP images are supported.');
         return;
       }
       if (file.size > 25 * 1024 * 1024) {
@@ -97,22 +131,34 @@ export default function DocumentsPage() {
 
       setUploading(true);
       try {
-        const text = await extractPdfText(file);
-        if (!text.trim()) {
-          setUploadError('No readable text found in that PDF (it may be a scanned image).');
-          setUploading(false);
-          return;
+        let insertedId = '';
+        if (isPdf) {
+          const text = await extractPdfText(file);
+          if (!text.trim()) {
+            setUploadError('No readable text found in that PDF (it may be a scanned image).');
+            setUploading(false);
+            return;
+          }
+          const { data: inserted, error } = await api
+            .from('documents')
+            .insert({ title: file.name.replace(/\.pdf$/i, ''), filename: file.name, content: text, size: file.size })
+            .select()
+            .single();
+          if (error) throw new Error(error.message);
+          insertedId = inserted.id;
+        } else {
+          const uploadFile = isImage ? await compressImageFile(file) : file;
+          const form = new FormData();
+          form.append('file', uploadFile);
+          const response = await apiFetch('/api/documents/upload', { method: 'POST', body: form });
+          const payload = await response.json();
+          if (!response.ok) throw new Error(typeof payload.detail === 'string' ? payload.detail : 'Upload failed.');
+          insertedId = payload.id;
         }
-        const { data: inserted, error } = await api
-          .from('documents')
-          .insert({ title: file.name.replace(/\.pdf$/i, ''), filename: file.name, content: text, size: file.size })
-          .select()
-          .single();
-        if (error) throw new Error(error.message);
         await refetch();
-        setSearchParams({ doc: inserted.id });
+        if (insertedId) setSearchParams({ doc: insertedId });
       } catch (err) {
-        setUploadError(err instanceof Error ? err.message : 'Something went wrong while processing the PDF.');
+        setUploadError(err instanceof Error ? err.message : 'Something went wrong while processing the document.');
       } finally {
         setUploading(false);
       }
@@ -192,12 +238,12 @@ export default function DocumentsPage() {
             className="flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700 active:scale-[0.98]"
           >
             {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-            {uploading ? 'Reading PDF…' : 'Upload PDF'}
+            {uploading ? 'Processing…' : 'Upload PDF, Word, or Image'}
           </label>
           <input
             id="pdf-upload"
             type="file"
-            accept="application/pdf,.pdf"
+            accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
             className="hidden"
             onChange={(e) => {
               void handleUpload(e.target.files);

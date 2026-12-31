@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'expo-router';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { apiFetch } from '@/lib/api';
 import FormattedAnswer, { markdownToPlainText } from '@/components/FormattedAnswer';
 
-type Note = { id: string; title: string; subject: string; content: string; pinned: boolean; created_at: string; updated_at: string };
+type Note = { id: string; title: string; subject: string; content: string; pinned: boolean; created_at: string; updated_at: string; preview?: string };
 function dateLabel(value: string) { const date = new Date(value); if (Number.isNaN(date.getTime())) return ''; return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); }
 
 export default function Notes() {
@@ -29,7 +29,10 @@ export default function Notes() {
   useEffect(() => { void load(); }, [load]);
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return [...notes].filter((note) => !query || `${note.title} ${note.subject} ${note.content}`.toLowerCase().includes(query)).sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at.localeCompare(a.updated_at));
+    return [...notes]
+      .filter((note) => !query || `${note.title} ${note.subject} ${note.content}`.toLowerCase().includes(query))
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at.localeCompare(a.updated_at))
+      .map((note) => ({ ...note, preview: note.content ? markdownToPlainText(note.content) : 'No content yet.' }));
   }, [notes, search]);
 
   const clearForm = () => { setTitle(''); setSubject(''); setContent(''); setError(''); };
@@ -44,13 +47,32 @@ export default function Notes() {
   const remove = async (note: Note) => { try { await apiFetch(`/api/notes?id=${encodeURIComponent(note.id)}`, { method: 'DELETE' }); setViewing(null); await load(); } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not delete this note.'); } };
 
   return <View style={styles.page}>
-    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      <Pressable accessibilityRole="button" onPress={() => router.canGoBack() ? router.back() : router.replace('/home')} style={styles.back}><Text style={styles.backArrow}>‹</Text><Text style={styles.backLabel}>YOUR STUDY SPACE</Text></Pressable>
-      <View style={styles.titleRow}><View style={styles.titleIcon}><Text style={styles.titleIconText}>▤</Text></View><View><Text style={styles.title}>Notes</Text><Text style={styles.subtitle}>Collect your ideas and class notes.</Text></View></View>
-      <View style={styles.controls}><View style={styles.searchBox}><Text style={styles.searchIcon}>⌕</Text><TextInput value={search} onChangeText={setSearch} placeholder="Search notes…" placeholderTextColor="#9aa7a1" style={styles.searchInput} /></View><Pressable accessibilityRole="button" onPress={() => { clearForm(); setCreateOpen(true); }} style={styles.newButton}><Text style={styles.newButtonText}>＋ New</Text></Pressable></View>
-      {!!error && !createOpen && !viewing && <Text style={styles.error}>{error}</Text>}
-      {loading ? <ActivityIndicator color="#0f766e" style={{ marginTop: 30 }} /> : filtered.length === 0 ? <View style={styles.empty}><View style={styles.emptyIcon}><Text style={styles.emptyIconText}>▤</Text></View><Text style={styles.emptyTitle}>{search ? 'No matching notes' : 'No notes yet'}</Text><Text style={styles.emptyBody}>{search ? 'Try a different search term.' : 'Capture lecture notes, ideas and summaries. Pin the important ones to keep them at the top.'}</Text>{!search && <Pressable onPress={() => { clearForm(); setCreateOpen(true); }} style={styles.emptyButton}><Text style={styles.emptyButtonText}>Write your first note</Text></Pressable>}</View> : <View style={styles.noteList}>{filtered.map((note, index) => <Pressable key={note.id} onPress={() => setViewing(note)} style={({ pressed }) => [styles.noteCard, pressed && styles.pressed]}><View style={[styles.cardStripe, { backgroundColor: ['#12a77b', '#7d68dc', '#eea332', '#3a9ed0'][index % 4] }]} /><View style={styles.noteTop}><View style={styles.noteHead}>{!!note.subject && <Text style={styles.subject}>{note.subject}</Text>}<Text numberOfLines={2} style={styles.noteTitle}>{note.title}</Text></View><Pressable accessibilityRole="button" accessibilityLabel={note.pinned ? 'Unpin note' : 'Pin note'} onPress={(event) => { event.stopPropagation(); void togglePin(note); }} style={styles.pinButton}><Text style={[styles.pinText, note.pinned && styles.pinnedText]}>{note.pinned ? '◆' : '◇'}</Text></Pressable></View><Text numberOfLines={4} style={styles.notePreview}>{note.content ? markdownToPlainText(note.content) : 'No content yet.'}</Text><View style={styles.cardFooter}><Text style={styles.noteDate}>{dateLabel(note.updated_at || note.created_at)}</Text><Pressable accessibilityRole="button" accessibilityLabel={`Delete ${note.title}`} onPress={(event) => { event.stopPropagation(); void remove(note); }} style={styles.deleteButton}><Text style={styles.deleteText}>×</Text></Pressable></View></Pressable>)}</View>}
-    </ScrollView>
+    <FlatList
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+      data={loading ? [] : filtered}
+      keyExtractor={(item) => item.id}
+      initialNumToRender={10}
+      windowSize={7}
+      ListHeaderComponent={
+        <>
+          <Pressable accessibilityRole="button" onPress={() => router.canGoBack() ? router.back() : router.replace('/home')} style={styles.back}><Text style={styles.backArrow}>‹</Text><Text style={styles.backLabel}>YOUR STUDY SPACE</Text></Pressable>
+          <View style={styles.titleRow}><View style={styles.titleIcon}><Text style={styles.titleIconText}>▤</Text></View><View><Text style={styles.title}>Notes</Text><Text style={styles.subtitle}>Collect your ideas and class notes.</Text></View></View>
+          <View style={styles.controls}><View style={styles.searchBox}><Text style={styles.searchIcon}>⌕</Text><TextInput value={search} onChangeText={setSearch} placeholder="Search notes…" placeholderTextColor="#9aa7a1" style={styles.searchInput} /></View><Pressable accessibilityRole="button" onPress={() => { clearForm(); setCreateOpen(true); }} style={styles.newButton}><Text style={styles.newButtonText}>＋ New</Text></Pressable></View>
+          {!!error && !createOpen && !viewing && <Text style={styles.error}>{error}</Text>}
+          {loading && <ActivityIndicator color="#0f766e" style={{ marginTop: 30 }} />}
+          {!loading && filtered.length === 0 && <View style={styles.empty}><View style={styles.emptyIcon}><Text style={styles.emptyIconText}>▤</Text></View><Text style={styles.emptyTitle}>{search ? 'No matching notes' : 'No notes yet'}</Text><Text style={styles.emptyBody}>{search ? 'Try a different search term.' : 'Capture lecture notes, ideas and summaries. Pin the important ones to keep them at the top.'}</Text>{!search && <Pressable onPress={() => { clearForm(); setCreateOpen(true); }} style={styles.emptyButton}><Text style={styles.emptyButtonText}>Write your first note</Text></Pressable>}</View>}
+        </>
+      }
+      renderItem={({ item: note, index }) => (
+        <Pressable onPress={() => setViewing(note)} style={({ pressed }) => [styles.noteCard, { marginTop: index === 0 ? 12 : 9 }, pressed && styles.pressed]}>
+          <View style={[styles.cardStripe, { backgroundColor: ['#12a77b', '#7d68dc', '#eea332', '#3a9ed0'][index % 4] }]} />
+          <View style={styles.noteTop}><View style={styles.noteHead}>{!!note.subject && <Text style={styles.subject}>{note.subject}</Text>}<Text numberOfLines={2} style={styles.noteTitle}>{note.title}</Text></View><Pressable accessibilityRole="button" accessibilityLabel={note.pinned ? 'Unpin note' : 'Pin note'} onPress={(event) => { event.stopPropagation(); void togglePin(note); }} style={styles.pinButton}><Text style={[styles.pinText, note.pinned && styles.pinnedText]}>{note.pinned ? '◆' : '◇'}</Text></Pressable></View>
+          <Text numberOfLines={4} style={styles.notePreview}>{note.preview}</Text>
+          <View style={styles.cardFooter}><Text style={styles.noteDate}>{dateLabel(note.updated_at || note.created_at)}</Text><Pressable accessibilityRole="button" accessibilityLabel={`Delete ${note.title}`} onPress={(event) => { event.stopPropagation(); void remove(note); }} style={styles.deleteButton}><Text style={styles.deleteText}>×</Text></Pressable></View>
+        </Pressable>
+      )}
+    />
 
     <Modal transparent visible={createOpen} animationType="fade" onRequestClose={() => setCreateOpen(false)}><View style={styles.backdrop}><View style={styles.modal}><View style={styles.modalHeader}><Text style={styles.modalTitle}>New note</Text><Pressable onPress={() => setCreateOpen(false)}><Text style={styles.close}>×</Text></Pressable></View><ScrollView contentContainerStyle={styles.modalBody} keyboardShouldPersistTaps="handled"><Text style={styles.label}>TITLE</Text><TextInput autoFocus value={title} onChangeText={setTitle} placeholder="e.g. Krebs cycle overview" placeholderTextColor="#9aa7a1" style={styles.input} /><Text style={styles.label}>SUBJECT</Text><TextInput value={subject} onChangeText={setSubject} placeholder="e.g. Biology" placeholderTextColor="#9aa7a1" style={styles.input} /><Text style={styles.label}>CONTENT</Text><TextInput value={content} onChangeText={setContent} placeholder="Write your note…" placeholderTextColor="#9aa7a1" multiline textAlignVertical="top" style={styles.contentInput} />{!!error && <Text style={styles.error}>{error}</Text>}<Pressable disabled={!title.trim() || saving} onPress={() => void createNote()} style={[styles.saveButton, (!title.trim() || saving) && styles.disabled]}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>Save note</Text>}</Pressable></ScrollView></View></View></Modal>
 

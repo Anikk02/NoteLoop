@@ -2,7 +2,7 @@ from datetime import date, datetime, time
 from typing import Any
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 from ..dependencies import get_db
 from ..models import TABLES, ChatMessage, Document, GpaCourse, StudyProgram, User
 from ..security import get_current_user
@@ -15,8 +15,9 @@ def encode(value: Any):
     if isinstance(value, list): return [encode(item) for item in value]
     return value
 
-def row_values(row):
-    return {column.name: encode(getattr(row, column.name)) for column in row.__table__.columns}
+def row_values(row, columns: list[str] | None = None):
+    names = columns if columns is not None else [column.name for column in row.__table__.columns]
+    return {name: encode(getattr(row, name)) for name in names}
 
 def coerce_value(model, key: str, value: Any):
     if not isinstance(value, str): return value
@@ -28,25 +29,55 @@ def coerce_value(model, key: str, value: Any):
     return value
 
 @router.get("/{table}")
-def list_rows(table: str, request: Request, order_by: str | None = None, limit: int = Query(500, ge=1, le=2000), include_count: bool = False, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def list_rows(table: str, request: Request, order_by: str | None = None, fields: str | None = None, limit: int = Query(500, ge=1, le=2000), include_count: bool = False, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     model = TABLES.get(table)
     if not model: raise HTTPException(404, "Unknown table")
     if model is StudyProgram and not db.scalar(select(StudyProgram.id).where(StudyProgram.owner_id == user.id)) and user.course_of_study.strip():
         db.add(StudyProgram(owner_id=user.id, name=user.course_of_study.strip(), country=user.country))
         db.commit()
-    query = select(model)
-    if table == "rubrics": query = query.where(or_(model.owner_id == user.id, model.owner_id.is_(None)))
-    elif hasattr(model, "owner_id"): query = query.where(model.owner_id == user.id)
-    elif table == "chat_messages": query = query.join(Document, ChatMessage.document_id == Document.id).where(Document.owner_id == user.id)
-    controls = {"order_by", "limit", "include_count"}
+    conditions = []
+    if table == "rubrics": conditions.append(or_(model.owner_id == user.id, model.owner_id.is_(None)))
+    elif hasattr(model, "owner_id"): conditions.append(model.owner_id == user.id)
+    controls = {"order_by", "fields", "limit", "include_count"}
+    has_id_filter = False
     for key, value in request.query_params.items():
         column = getattr(model, key, None)
-        if key not in controls and column is not None: query = query.where(column == value)
-    total = db.scalar(select(func.count()).select_from(query.subquery())) if include_count else None
+        if key not in controls and column is not None:
+            conditions.append(column == value)
+            if key == "id":
+                has_id_filter = True
+
+    table_columns = [column.name for column in model.__table__.columns]
+    selected_columns: list[str] | None = None
+    if fields:
+        requested = [name.strip() for name in fields.split(",") if name.strip() in table_columns]
+        if requested:
+            selected_columns = requested
+    elif table == "documents" and not has_id_filter:
+        # Omit large extracted PDF text when listing documents unless explicitly requested.
+        selected_columns = [name for name in table_columns if name != "content"]
+
+    query = select(model)
+    if table == "chat_messages":
+        query = query.join(Document, ChatMessage.document_id == Document.id).where(Document.owner_id == user.id)
+    for condition in conditions:
+        query = query.where(condition)
+
+    total = None
+    if include_count:
+        count_query = select(func.count(model.id))
+        if table == "chat_messages":
+            count_query = count_query.select_from(ChatMessage).join(Document, ChatMessage.document_id == Document.id).where(Document.owner_id == user.id)
+        for condition in conditions:
+            count_query = count_query.where(condition)
+        total = db.scalar(count_query)
+
+    if selected_columns is not None:
+        query = query.options(load_only(*(getattr(model, name) for name in selected_columns)))
     if order_by:
         parts = order_by.split(":", 1); column = getattr(model, parts[0], None)
         if column is not None: query = query.order_by(column.desc() if len(parts) > 1 and parts[1] == "desc" else column.asc())
-    rows = [row_values(row) for row in db.scalars(query.limit(limit)).all()]
+    rows = [row_values(row, selected_columns) for row in db.scalars(query.limit(limit)).all()]
     return {"rows": rows, "count": total} if include_count else rows
 
 @router.post("/{table}")

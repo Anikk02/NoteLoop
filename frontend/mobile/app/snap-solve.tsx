@@ -46,14 +46,14 @@ export default function SnapSolve() {
       setError('Allow camera access in Profile → App permissions to snap a study problem.');
       return;
     }
-    const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.7, base64: true });
+    const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.55, base64: true });
     if (result.canceled) return;
     await solveAsset(result.assets[0]);
   };
 
   const pickPhoto = async () => {
     setError('');
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.7, base64: true });
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.55, base64: true });
     if (result.canceled) return;
     await solveAsset(result.assets[0]);
   };

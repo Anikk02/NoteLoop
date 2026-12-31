@@ -1,10 +1,9 @@
-import * as SecureStore from 'expo-secure-store';
 import { fetch as expoFetch } from 'expo/fetch';
 import { File } from 'expo-file-system';
-import { API_URL, TOKEN_KEY } from './auth';
+import { API_URL, getAuthToken } from './auth';
 
 export async function apiFetch(path: string, init: RequestInit = {}) {
-  const token = await SecureStore.getItemAsync(TOKEN_KEY);
+  const token = await getAuthToken();
   const headers = new Headers(init.headers);
   if (token) headers.set('Authorization', `Bearer ${token}`);
   const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
@@ -21,7 +20,7 @@ const PDF_MIME = 'application/pdf';
 const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
 export async function uploadStudyFile(uri: string, filename: string, mimeType?: string) {
-  const token = await SecureStore.getItemAsync(TOKEN_KEY);
+  const token = await getAuthToken();
   const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
   let response = await expoFetch(
     `${API_URL}/api/documents/upload-file?filename=${encodeURIComponent(filename)}`,
@@ -33,7 +32,17 @@ export async function uploadStudyFile(uri: string, filename: string, mimeType?: 
   );
   if (response.status === 404 || response.status === 405) {
     const body = new FormData();
-    const resolvedType = mimeType || (filename.toLowerCase().endsWith('.docx') ? DOCX_MIME : PDF_MIME);
+    const lower = filename.toLowerCase();
+    const fallbackType = lower.endsWith('.docx')
+      ? DOCX_MIME
+      : lower.endsWith('.png')
+        ? 'image/png'
+        : lower.endsWith('.webp')
+          ? 'image/webp'
+          : lower.endsWith('.jpg') || lower.endsWith('.jpeg')
+            ? 'image/jpeg'
+            : PDF_MIME;
+    const resolvedType = mimeType || fallbackType;
     body.append('file', { uri, name: filename, type: resolvedType } as unknown as Blob);
     response = await fetch(`${API_URL}/api/documents/upload`, {
       method: 'POST',

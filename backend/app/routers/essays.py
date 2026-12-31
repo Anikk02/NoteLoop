@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..dependencies import get_db
+from ..gemini_client import get_gemini_client
 from ..language import language_instruction
 from ..models import EssayEvaluation, Rubric, User
 from ..security import get_current_user
@@ -86,17 +87,17 @@ async def grade_essay(
     )
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{settings.gemini_model}:generateContent"
     try:
-        async with httpx.AsyncClient(timeout=90) as client:
-            response = await client.post(
-                url,
-                headers={"x-goog-api-key": settings.gemini_api_key},
-                json={
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"responseMimeType": "application/json"},
-                },
-            )
-            response.raise_for_status()
-            raw = candidate_text(response.json())
+        client = get_gemini_client()
+        response = await client.post(
+            url,
+            headers={"x-goog-api-key": settings.gemini_api_key},
+            json={
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"responseMimeType": "application/json"},
+            },
+        )
+        response.raise_for_status()
+        raw = candidate_text(response.json())
         if not raw:
             raise ValueError("empty response")
         generated = unwrap_json(json.loads(raw))
